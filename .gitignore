@@ -1,0 +1,7 @@
+node_modules
+dist
+web/dist
+data/
+# Local repositories configuration (contains machine-specific paths): copy repos.config.example.json
+repos.config.json
+.DS_Store

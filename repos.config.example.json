@@ -1,0 +1,13 @@
+{
+  "$schema": "./repos.config.schema.json",
+  "staleDays": 60,
+  "repos": [
+    {
+      "id": "my-app",
+      "name": "my_app",
+      "path": "/absolute/path/to/your/clone",
+      "baseBranches": ["develop", "main", "master"],
+      "protectedPatterns": ["develop", "master", "main", "release/*", "hotfix/*"]
+    }
+  ]
+}

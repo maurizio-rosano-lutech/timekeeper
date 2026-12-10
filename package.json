@@ -1,0 +1,19 @@
+{
+  "name": "timekeeper",
+  "version": "0.1.0",
+  "description": "TVA-style branch timeline manager: analyse, merge and prune git branches across repositories. Zero runtime dependencies.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node server/index.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "esbuild": "^0.20.1",
+    "typescript": "^5.2.2"
+  }
+}

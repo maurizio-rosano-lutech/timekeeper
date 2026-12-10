@@ -1,0 +1,185 @@
+# Timekeeper — branch timeline manager
+
+Strumento leggero per Release Manager: analizza i branch di uno o più repository git, li disegna come
+una **timeline sacra** con le sue varianti (ispirazione: la TVA di *Loki*) e permette di **riconvergere**
+(merge) o **potare** (eliminare) ogni ramo con un click, sempre dopo aver mostrato il piano esatto dei
+comandi git che verranno eseguiti.
+
+- Zero dipendenze a runtime: Node ≥ 22.18 esegue direttamente i file `.ts` del server.
+- Nessun framework lato web: TypeScript puro + SVG, bundle con esbuild.
+- Nessun checkout nel tuo repository: i merge avvengono in un worktree temporaneo, la tua copia di lavoro non viene toccata.
+- Ogni azione eseguita finisce in `data/audit.jsonl`.
+
+## Avvio rapido
+
+```bash
+npm install
+cp repos.config.example.json repos.config.json   # poi aggiungi i tuoi repository (o fallo dalla UI)
+npm run dev        # server su http://127.0.0.1:4747 + rebuild automatico del client
+```
+
+`repos.config.json` contiene percorsi locali ed è ignorato da git; al primo avvio viene creato vuoto se manca.
+
+Per un uso "da produzione":
+
+```bash
+npm run build && npm start
+```
+
+Variabili d'ambiente: `PORT` (default 4747), `TIMEKEEPER_CONFIG` (percorso del file di configurazione),
+`TIMEKEEPER_DATA` (cartella per cache e registro). Il server ascolta solo su `127.0.0.1`.
+
+> Su questa macchina il registry npm globale punta a un CodeArtifact aziendale il cui token era scaduto:
+> `esbuild`, `typescript` e `@types/node` sono stati collegati con symlink da
+> `digital_mobile_app_v2/node_modules`. Su un'altra macchina basta un normale `npm install`.
+
+## Configurazione dei repository
+
+`repos.config.json` (schema in `repos.config.schema.json`):
+
+```json
+{
+  "staleDays": 60,
+  "repos": [
+    {
+      "id": "myedison-v2",
+      "name": "digital_mobile_app_v2",
+      "path": "/percorso/assoluto/del/clone",
+      "baseBranches": ["develop", "master", "main"],
+      "protectedPatterns": ["develop", "master", "main", "release/*", "hotfix/*"]
+    }
+  ]
+}
+```
+
+- `baseBranches`: candidati in ordine di priorità; il primo che esiste è la *sacred timeline* (quella da cui
+  si misurano fork, ahead/behind e stato di merge). Gli altri esistenti compaiono come timeline secondarie
+  nel dettaglio del branch.
+- `protectedPatterns`: branch che l'interfaccia non permette mai di eliminare (il merge resta possibile).
+- `staleDays`: giorni senza commit oltre i quali un branch non confluito è considerato inattivo.
+
+Per riproporre lo strumento su un altro progetto basta aggiungere una voce a `repos` e riavviare.
+
+## Come legge i branch
+
+Per ogni nome di branch unisce la copia locale e quella remota (`origin` o il primo remoto); il remoto è la
+fonte di verità, la divergenza locale/remoto è segnalata nel dettaglio. Per ogni timeline di base calcola:
+
+| Dato | Comando git |
+| --- | --- |
+| confluito sì/no | `for-each-ref --merged <base>` (+ `ahead == 0`) |
+| ahead / behind | `rev-list --left-right --count base...tip` |
+| commit di merge | primo merge su `rev-list --ancestry-path --merges --reverse tip..base` |
+| punto di fork | `merge-base <merge>^1 tip` se confluito, altrimenti `merge-base base tip` |
+| commit propri | `rev-list --count fork..tip` |
+
+I risultati sono memorizzati in `data/cache/<repo>.json` con chiave `(sha base, sha tip)`: un'analisi completa
+di ~80 branch richiede meno di un secondo, le successive sono quasi istantanee.
+
+### Stati e suggerimenti
+
+| Stato | Significato | Suggerimento |
+| --- | --- | --- |
+| Confluito | tip già contenuto nella base primaria | **Da potare** |
+| Remoto rimosso | esiste solo in locale e l'upstream è `[gone]` | **Da potare** |
+| Inattivo | non confluito, nessun commit da più di `staleDays` | **Da rivedere** (o da potare se senza commit propri) |
+| Attivo | non confluito, commit recenti | Mantieni (da rivedere se molto indietro rispetto alla base) |
+| Release | `release/*` o `hotfix/*` non confluito | Mantieni / da rivedere |
+
+I branch protetti ricevono al massimo "da rivedere": l'eliminazione resta manuale. Nota: i merge con
+*squash* non sono rilevabili come "confluiti" (il tip non è antenato della base); appariranno come
+inattivi con commit propri.
+
+## La timeline (monitor TVA)
+
+Il grafico riproduce il monitor della TVA: cornice beige, schermo scuro, **linea sacra** bianca che
+ondeggia al centro, **vene** che si staccano e si allontanano, due **redline** rosse.
+
+- **Sopra** la linea sacra: varianti aperte. La distanza dalla linea è la divergenza, cioè quanti commit
+  della base mancano al branch (scala radice quadrata); la redline superiore è a 100 commit di ritardo.
+  Il cartellino in punta è il bersaglio: pulsa se la variante è attiva, lampeggia se è un nexus event
+  (inattiva), è pieno quando è selezionata.
+- **Sotto**: varianti già riconvergite, come archi dal fork al merge; la profondità è la durata di vita.
+- Le varianti nate da un altro branch (stesso punto di fork dalla base e storia condivisa) crescono dalla
+  vena del genitore, come nel monitor; il tooltip dice da chi e quando.
+- Colori: ambra = attiva, rosso = nexus event, oliva = orfana, oro = release, menta = riconvergita.
+- **Selettore "Sacred"** nell'header: scegli quale base (develop o master) usare come linea sacra; fork,
+  merge e divergenza vengono ricalcolati rispetto a quella base.
+- Le etichette che si sovrapporrebbero restano nascoste finché non passi il mouse o selezioni il ramo.
+
+## La timeline (dettagli)
+
+- La linea ambra centrale è la base primaria (es. `develop`). I mesi sono sull'asse in alto, `NOW` a destra.
+- **Sopra**: varianti ancora aperte (ambra = attive, rosso tratteggiato = inattive, grigio = orfane, oro = release).
+  Il punto pulsante è l'ultimo commit.
+- **Sotto**: varianti già riconvergite (verde acqua), dal punto di fork al merge commit.
+- Passa il mouse per i dettagli, clicca per aprire il pannello con commit propri, rapporto con ogni base e azioni.
+- Intervallo temporale selezionabile (90 giorni, 6 mesi, 1 anno, tutto); i filtri della lista si riflettono sulla timeline.
+
+## Tema TVA
+
+La grafica è ispirata alla Time Variance Authority di *Loki*: palette ambra/crema su marrone profondo,
+tratteggi che scorrono lungo la sacred timeline, scanline CRT e vignetta, linguette "FILE" per i repository,
+contatori a LED, timbri di gomma al posto dei badge, schede d'analista e moduli d'ordine su carta.
+Tutta la grafica (emblema, clessidra, orologio) è SVG originale: nessun asset protetto da copyright.
+
+- Palette (variabili CSS in `web/styles.css`): `#ff9a1f` ambra, `#ffb547` ambra chiaro, `#ffe9c7` crema,
+  `#efe0bf` carta, `#d4bc94` tan, `#94845c` oliva istituzionale, `#4f2d1c` marrone, `#0d0703` / `#1a0d05` fondo,
+  `#ff5a3c` allarme, `#6fd4b0` menta CRT, `#ffd966` oro.
+- Font da Google Fonts (caricati via `<link>` in `web/index.html`, con fallback locali se offline):
+  Orbitron (titoli, retro-futuristico), JetBrains Mono (interfaccia), Special Elite (macchina da scrivere per timbri e moduli).
+- Per cambiare tema basta ridefinire le variabili `:root` in `web/styles.css`.
+- `prefers-reduced-motion` disattiva tutte le animazioni.
+
+Riferimenti usati per palette e tecniche: palette fan-made TVA su colorswall e color-hex,
+l'orologio TVA open-source di stephenabv (scanline in `mix-blend-mode: screen`, glow a tre livelli,
+tratteggi animati con `stroke-dashoffset`), l'analisi dell'estetica TVA di What to Watch.
+
+## Azioni
+
+Tutte le azioni fanno prima una chiamata in **dry-run**: il modale mostra i comandi e gli avvisi, e solo la
+conferma esplicita li esegue.
+
+- **Sync remoto**: `git fetch --prune --all`, poi rianalizza.
+- **Riconverge** (`merge --no-ff`): worktree temporaneo staccato sul tip remoto della base, merge del tip remoto
+  del branch; in caso di conflitto il merge viene abortito e i file in conflitto elencati. Con "push" il
+  risultato viene pubblicato su `origin/<base>`; la copia locale della base viene aggiornata solo in
+  fast-forward e solo se sicuro (altrimenti il pannello di esito dice cosa fare).
+- **Pota**: `git branch -d` (o `-D` con "forza", richiesta per i branch non confluiti) e/o
+  `git push origin --delete`. Il branch in checkout e quelli protetti non sono eliminabili.
+- **Pota selezionati**: dalla lista, seleziona i branch "da potare" e eliminali in blocco (locale + remoto).
+- **Nuova variante**: dal pannello di qualunque branch (anche develop o master, in cima alla lista) crei un
+  nuovo branch a partire dal suo tip remoto (`git branch --no-track`), con push e checkout opzionali
+  (il checkout è disabilitato se il repository ha modifiche locali).
+- **Repository**: dall'header apri il registro dei repository: rimuovi quelli che non vuoi più osservare
+  (solo dalla configurazione) o aggiungine altri sfogliando le cartelle del Mac; le cartelle con `.git`
+  sono marcate con ◆ e hanno il pulsante "Aggiungi". Il file `repos.config.json` viene aggiornato.
+- **Registro**: elenco cronologico delle azioni eseguite, con esito.
+
+## API (per integrazioni o script)
+
+| Metodo e percorso | Descrizione |
+| --- | --- |
+| `GET /api/repos` | repository configurati |
+| `GET /api/repos/:id/snapshot?refresh=1` | analisi completa (cache in memoria senza `refresh`) |
+| `GET /api/repos/:id/commits?branch=` | commit propri del branch |
+| `POST /api/repos/:id/fetch` | fetch --prune |
+| `POST /api/repos/:id/actions/merge` | `{ branch, into, push, dryRun }` |
+| `POST /api/repos/:id/actions/delete` | `{ branch, scope: local|remote|both, force, dryRun }` |
+| `POST /api/repos/:id/actions/branch` | `{ name, from, push, checkout, dryRun }` |
+| `GET /api/fs/list?path=` | elenco sottocartelle (con flag `isGit`) per scegliere un repository |
+| `POST /api/config/repos` | `{ path, name?, id?, baseBranches?, protectedPatterns? }` aggiunge un repository |
+| `DELETE /api/config/repos/:id` | toglie un repository dalla configurazione |
+| `GET /api/audit?repo=` | registro azioni |
+
+## Struttura
+
+```
+server/   index.ts (http + routing + static), analyze.ts (analisi branch), actions.ts (merge/delete/fetch/audit), git.ts
+shared/   types.ts (contratti condivisi server/client)
+web/      index.html, styles.css, src/{main,timeline,api,format}.ts → dist/main.js (esbuild)
+scripts/  dev.mjs (watch server + client), build.mjs
+data/     cache/ e audit.jsonl (ignorati da git)
+```
+
+Typecheck: `npm run typecheck`.

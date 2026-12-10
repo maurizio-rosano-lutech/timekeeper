@@ -1,0 +1,767 @@
+import type { ActionResult, BranchInfo, CommitInfo, DeleteRequest, RepoSnapshot, RepoSummary, SuggestedAction } from "../../shared/types.ts";
+import { api } from "./api.ts";
+import { ACTION_LABEL, STATUS_LABEL, esc, fmtAge, fmtDate, presence, shortName } from "./format.ts";
+import { markPruning, renderTimeline } from "./timeline.ts";
+
+type Filter = "all" | SuggestedAction | "merged";
+type Range = "90" | "180" | "365" | "all";
+
+interface State {
+  repos: RepoSummary[];
+  repoId: string | null;
+  snap: RepoSnapshot | null;
+  selected: string | null;
+  filter: Filter;
+  search: string;
+  range: Range;
+  base: string | null;
+  checked: Set<string>;
+  commits: CommitInfo[] | null;
+  loading: boolean;
+}
+
+const state: State = {
+  repos: [],
+  repoId: localStorage.getItem("tk.repo"),
+  snap: null,
+  selected: null,
+  filter: "all",
+  search: "",
+  range: (localStorage.getItem("tk.range") as Range) || "180",
+  base: null,
+  checked: new Set(),
+  commits: null,
+  loading: false
+};
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const headerEl = $("header");
+const listEl = $("list");
+const timelineEl = $("timeline");
+const drawerEl = $("drawer");
+const modalEl = $("modal");
+const toastsEl = $("toasts");
+
+/* ------------------------------------------------------------------ helpers */
+
+function toast(msg: string, kind: "ok" | "err" = "ok"): void {
+  const t = document.createElement("div");
+  t.className = `toast ${kind}`;
+  t.textContent = msg;
+  toastsEl.appendChild(t);
+  setTimeout(() => t.remove(), kind === "err" ? 9000 : 5000);
+}
+
+function matchesFilter(b: BranchInfo): boolean {
+  if (b.isBase) return false;
+  if (state.search && !b.name.toLowerCase().includes(state.search.toLowerCase())) return false;
+  if (state.filter === "all") return true;
+  if (state.filter === "merged") return b.status === "merged";
+  return b.suggestion.action === state.filter;
+}
+
+function rangeDates(): { from: Date; to: Date } {
+  const to = new Date();
+  to.setDate(to.getDate() + 4);
+  const from = new Date();
+  if (state.range === "all" && state.snap) {
+    const min = Math.min(...state.snap.branches.filter((b) => b.primary).map((b) => new Date(b.primary!.forkDate).getTime()));
+    from.setTime(isFinite(min) ? min : from.getTime() - 365 * 86_400_000);
+    from.setDate(from.getDate() - 7);
+  } else {
+    from.setDate(from.getDate() - Number(state.range === "all" ? 365 : state.range));
+  }
+  return { from, to };
+}
+
+function canPrune(b: BranchInfo): boolean {
+  return !b.isBase && !b.isProtected;
+}
+
+/* ------------------------------------------------------------------ render */
+
+function renderHeader(): void {
+  const s = state.snap;
+  headerEl.innerHTML = `
+    <div class="brand">
+      <svg class="emblem" aria-hidden="true"><use href="#tva-emblem"/></svg>
+      <div class="text"><span class="title">TIMEKEEPER</span><span class="sub">Time Variance Authority · Branch Office</span><span class="motto">For all time. Always.</span></div>
+      <svg class="mascot" id="clock" viewBox="0 0 120 140" aria-hidden="true" title="Minute mascot"><use href="#tva-mascot"/><line class="hand h" x1="60" y1="62" x2="60" y2="44"/><line class="hand m" x1="60" y1="62" x2="60" y2="38"/><line class="hand s" x1="60" y1="67" x2="60" y2="36"/><circle cx="60" cy="62" r="2.2" fill="#3a1a05"/></svg>
+    </div>
+    <div class="tabs">${state.repos
+      .map((r) => `<div class="tab ${r.id === state.repoId ? "active" : ""}" data-repo="${esc(r.id)}" title="${esc(r.path)}">${esc(r.name)}${r.exists ? "" : " ⚠"}</div>`)
+      .join("")}</div>
+    <div class="spacer"></div>
+    ${
+      s
+        ? `<div class="stats">
+            <span class="chip"><span class="dot base"></span>${esc(s.primaryBase)}${s.bases.length > 1 ? ` <span class="meta">+ ${esc(s.bases.slice(1).join(", "))}</span>` : ""}</span>
+            <span class="chip" title="Varianti attive"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
+            <span class="chip" title="Già riconvergite nella sacred timeline"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
+            <span class="chip" title="Nexus event: inattive e non confluite"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
+            <span class="chip" title="Solo locali con remoto rimosso"><span class="dot gone"></span>orfane <b>${s.stats.gone}</b></span>
+            <span class="chip">varianti <b>${s.stats.total}</b></span>
+          </div>
+          <div class="meta">HEAD <b style="color:var(--fg)">${esc(s.headBranch)}</b>${s.dirty ? ' · <span class="warn">modifiche locali</span>' : ""} · analisi ${new Date(s.generatedAt).toLocaleTimeString("it-IT")} (${s.timingMs} ms)</div>`
+        : ""
+    }
+    <div class="controls">
+      ${
+        s && s.bases.length > 1
+          ? `<label class="meta" style="display:inline-flex;align-items:center;gap:6px">Sacred <select id="base" title="Quale timeline di base usare come linea sacra">${s.bases
+              .map((b) => `<option value="${esc(b)}" ${(state.base ?? s.primaryBase) === b ? "selected" : ""}>${esc(b)}</option>`)
+              .join("")}</select></label>`
+          : ""
+      }
+      <select id="range" title="Intervallo temporale">
+        <option value="90" ${state.range === "90" ? "selected" : ""}>90 giorni</option>
+        <option value="180" ${state.range === "180" ? "selected" : ""}>6 mesi</option>
+        <option value="365" ${state.range === "365" ? "selected" : ""}>1 anno</option>
+        <option value="all" ${state.range === "all" ? "selected" : ""}>Tutto</option>
+      </select>
+      <button id="btn-fetch" title="git fetch --prune --all">⟳ Sync</button>
+      <button id="btn-reload" title="Rianalizza i branch">Rianalizza</button>
+      <button id="btn-audit" title="Registro delle azioni eseguite">Registro</button>
+      <button id="btn-repos" title="Aggiungi o rimuovi repository">Repository</button>
+    </div>`;
+  headerEl.querySelectorAll<HTMLElement>(".tab").forEach((t) => t.addEventListener("click", () => void selectRepo(t.dataset.repo!)));
+  $("range").addEventListener("change", (e) => {
+    state.range = (e.target as HTMLSelectElement).value as Range;
+    localStorage.setItem("tk.range", state.range);
+    renderTimelineView();
+  });
+  document.getElementById("base")?.addEventListener("change", (e) => {
+    state.base = (e.target as HTMLSelectElement).value;
+    renderTimelineView();
+  });
+  $("btn-fetch").addEventListener("click", () => void doFetch());
+  $("btn-reload").addEventListener("click", () => void loadSnapshot(true));
+  $("btn-audit").addEventListener("click", () => void showAudit());
+  $("btn-repos").addEventListener("click", () => void showRepos());
+  tickClock();
+}
+
+function tickClock(): void {
+  const clock = document.getElementById("clock");
+  if (!clock) return;
+  const now = new Date();
+  const sec = now.getSeconds() + now.getMilliseconds() / 1000;
+  const min = now.getMinutes() + sec / 60;
+  const hour = (now.getHours() % 12) + min / 60;
+  const set = (cls: string, deg: number): void => clock.querySelector<SVGLineElement>(`.hand.${cls}`)?.setAttribute("transform", `rotate(${deg} 60 62)`);
+  set("h", hour * 30);
+  set("m", min * 6);
+  set("s", Math.floor(sec) * 6);
+}
+setInterval(tickClock, 1000);
+
+function renderList(): void {
+  const s = state.snap;
+  if (!s) {
+    listEl.innerHTML = "";
+    return;
+  }
+  const rows = s.branches.filter(matchesFilter);
+  const counts: Record<Filter, number> = {
+    all: s.branches.filter((b) => !b.isBase).length,
+    delete: s.branches.filter((b) => b.suggestion.action === "delete").length,
+    review: s.branches.filter((b) => b.suggestion.action === "review").length,
+    merge: s.branches.filter((b) => b.suggestion.action === "merge").length,
+    keep: s.branches.filter((b) => !b.isBase && b.suggestion.action === "keep").length,
+    merged: s.stats.merged
+  };
+  const filters: [Filter, string][] = [
+    ["all", "Tutte"],
+    ["delete", "Da potare"],
+    ["review", "Da rivedere"],
+    ["keep", "In corso"],
+    ["merged", "Riconvergite"]
+  ];
+  const prunable = rows.filter((b) => b.suggestion.action === "delete" && canPrune(b));
+  listEl.innerHTML = `
+    <div class="toolbar">
+      <span class="eyebrow">Variant registry · ${esc(s.repo.name)}</span>
+      <input type="text" id="search" placeholder="cerca variante…" value="${esc(state.search)}" />
+      <div class="filters">${filters.map(([f, l]) => `<span class="filter ${state.filter === f ? "active" : ""}" data-filter="${f}">${l} ${counts[f]}</span>`).join("")}</div>
+    </div>
+    <div class="rows">${s.branches
+      .filter((b) => b.isBase)
+      .map(
+        (b) => `<div class="row base ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" title="Timeline di base">
+          <span class="dot base"></span>
+          <span class="name">${esc(b.name)}<small>${esc(fmtAge(b.ageDays))} · ${esc(b.tip.author)}</small></span>
+          <span class="stamp status-base">Sacred</span>
+        </div>`
+      )
+      .join("")}${rows
+      .map((b) => {
+        const p = b.primary;
+        const meta = `${p?.commits ?? 0} commit · ${fmtAge(b.ageDays)} · ${b.local && b.remote ? "L+R" : b.local ? "L" : "R"}`;
+        const checkable = b.suggestion.action === "delete" && canPrune(b);
+        return `<div class="row ${b.status} ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}">
+          <input type="checkbox" data-check="${esc(b.name)}" ${checkable ? "" : "disabled"} ${state.checked.has(b.name) ? "checked" : ""} />
+          <span class="name" title="${esc(b.name)}">${esc(shortName(b.name))}<small>${esc(meta)}</small></span>
+          <span class="stamp ${b.suggestion.action}">${ACTION_LABEL[b.suggestion.action]}</span>
+        </div>`;
+      })
+      .join("")}</div>
+    <div class="footer">
+      <button id="btn-check-all" ${prunable.length ? "" : "disabled"}>Seleziona (${prunable.length})</button>
+      <button id="btn-prune-selected" class="danger" ${state.checked.size ? "" : "disabled"}>Prune (${state.checked.size})</button>
+    </div>`;
+  const search = $("search") as HTMLInputElement;
+  search.addEventListener("input", () => {
+    state.search = search.value;
+    const pos = search.selectionStart;
+    renderList();
+    renderTimelineView();
+    const again = $("search") as HTMLInputElement;
+    again.focus();
+    again.setSelectionRange(pos, pos);
+  });
+  listEl.querySelectorAll<HTMLElement>(".filter").forEach((f) =>
+    f.addEventListener("click", () => {
+      state.filter = f.dataset.filter as Filter;
+      renderList();
+      renderTimelineView();
+    })
+  );
+  listEl.querySelectorAll<HTMLElement>(".row").forEach((r) =>
+    r.addEventListener("click", (ev) => {
+      if ((ev.target as HTMLElement).tagName === "INPUT") return;
+      void select(r.dataset.name!);
+    })
+  );
+  listEl.querySelectorAll<HTMLInputElement>("input[data-check]").forEach((c) =>
+    c.addEventListener("change", () => {
+      if (c.checked) state.checked.add(c.dataset.check!);
+      else state.checked.delete(c.dataset.check!);
+      renderList();
+    })
+  );
+  $("btn-check-all").addEventListener("click", () => {
+    const allChecked = prunable.every((b) => state.checked.has(b.name));
+    prunable.forEach((b) => (allChecked ? state.checked.delete(b.name) : state.checked.add(b.name)));
+    renderList();
+  });
+  $("btn-prune-selected").addEventListener("click", () => void bulkPrune());
+}
+
+function renderTimelineView(): void {
+  if (!state.snap) {
+    timelineEl.innerHTML = "";
+    return;
+  }
+  const { from, to } = rangeDates();
+  const visible = new Set(state.snap.branches.filter(matchesFilter).map((b) => b.name));
+  const base = state.base && state.snap.bases.includes(state.base) ? state.base : state.snap.primaryBase;
+  renderTimeline(timelineEl, state.snap, { from, to, base, selected: state.selected, visible, onSelect: (n) => void select(n) });
+  const sel = timelineEl.querySelector(".branch.selected");
+  sel?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function renderDrawer(): void {
+  const s = state.snap;
+  const b = s?.branches.find((x) => x.name === state.selected);
+  if (!s || !b) {
+    drawerEl.classList.add("hidden");
+    drawerEl.innerHTML = "";
+    return;
+  }
+  drawerEl.classList.remove("hidden");
+  const p = b.primary;
+  const mergeTargets = s.bases.filter((base) => base !== b.name && !b.relations.find((r) => r.base === base)?.merged);
+  const unmerged = !b.relations.some((r) => r.merged);
+  drawerEl.innerHTML = `
+    <div class="head"><div class="text"><span class="eyebrow">Variant file · ${esc(b.tip.sha.slice(0, 7))}</span><h2>${esc(b.name)}</h2></div><button class="close" id="drawer-close" title="Chiudi">×</button></div>
+    <section>
+      <div class="stamps">
+        <span class="stamp status-${b.status}">${STATUS_LABEL[b.status]}</span>
+        ${b.isProtected ? '<span class="stamp protected">Protected</span>' : ""}
+      </div>
+      <div class="paper"><span class="eyebrow">Analyst note</span>${esc(b.suggestion.reason)}<span class="stamp ${b.suggestion.action}">${ACTION_LABEL[b.suggestion.action]}</span></div>
+    </section>
+    <section>
+      <h3>Ultimo commit</h3>
+      <div class="kv">
+        <span class="k">Autore</span><span>${esc(b.tip.author)}</span>
+        <span class="k">Data</span><span>${esc(fmtDate(b.tip.date))} (${esc(fmtAge(b.ageDays))})</span>
+        <span class="k">Messaggio</span><span>${esc(b.tip.subject)}</span>
+        <span class="k">SHA</span><span>${esc(b.tip.sha.slice(0, 10))}</span>
+        <span class="k">Presenza</span><span>${esc(presence(b))}${b.local?.upstreamGone ? ' · <span style="color:var(--c-gone)">upstream rimosso</span>' : ""}</span>
+        ${
+          b.localVsRemote && (b.localVsRemote.ahead || b.localVsRemote.behind)
+            ? `<span class="k">Locale vs remoto</span><span style="color:var(--c-stale)">+${b.localVsRemote.ahead} / −${b.localVsRemote.behind}</span>`
+            : ""
+        }
+        ${p ? `<span class="k">Vita</span><span>${esc(fmtDate(p.forkDate))} → ${esc(fmtDate(p.mergeDate ?? b.tip.date))} (${b.lifetimeDays} gg, ${p.commits} commit)</span>` : ""}
+      </div>
+    </section>
+    <section>
+      <h3>Rapporto con le timeline di base</h3>
+      <div class="rel">
+        ${b.relations
+          .map(
+            (r) => `<span class="base">${esc(r.base)}</span>
+            <span class="${r.merged ? "ok" : "no"}">${r.merged ? "✓ confluito " + esc(fmtDate(r.mergeDate)) : "non confluito"}</span>
+            <span class="meta">+${r.ahead} / −${r.behind}</span>`
+          )
+          .join("")}
+      </div>
+    </section>
+    <section>
+      <h3>Commit propri (non in ${esc(s.primaryBase)})</h3>
+      <ul class="commits" id="commits">${state.commits ? renderCommits(state.commits) : '<li class="meta">caricamento…</li>'}</ul>
+    </section>
+    <section class="actions">
+      <h3>Azioni</h3>
+      <div class="group">
+        <div class="title">Nuova variante da questo branch</div>
+        <div class="line">
+          <input type="text" id="new-branch-name" placeholder="feature/nome" value="${esc(b.isBase ? "feature/" : "")}" style="flex:1;min-width:160px" />
+          <button class="primary" id="btn-branch">Crea</button>
+        </div>
+        <div class="line">
+          <label><input type="checkbox" id="new-branch-push" /> push su ${esc(s.remote ?? "remoto")}</label>
+          <label title="${s.dirty ? "Il repository ha modifiche locali" : ""}"><input type="checkbox" id="new-branch-checkout" ${s.dirty ? "disabled" : ""} /> checkout</label>
+        </div>
+        <div class="note">Parte da ${esc(b.remote && s.remote ? `${s.remote}/${b.name}` : b.name)}${s.dirty ? " · checkout disabilitato per modifiche locali" : ""}.</div>
+      </div>
+      ${
+        b.isBase
+          ? '<div class="note">Le timeline di base non si mergiano né si potano da qui.</div>'
+          : `
+      <div class="group">
+        <div class="title">Reconvergence · merge --no-ff</div>
+        ${
+          mergeTargets.length
+            ? `<div class="line">
+                <label>in <select id="merge-into">${mergeTargets.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select></label>
+                <label><input type="checkbox" id="merge-push" /> push su ${esc(s.remote ?? "remoto")}</label>
+                <button class="primary" id="btn-merge">Merge</button>
+              </div>
+              <div class="note">Il merge avviene in un worktree temporaneo: la tua copia di lavoro non viene toccata.</div>`
+            : '<div class="note">Già confluito in tutte le timeline di base.</div>'
+        }
+      </div>
+      <div class="group">
+        <div class="title">Pruning · elimina</div>
+        ${
+          b.isProtected
+            ? '<div class="note">Branch protetto dalla configurazione: eliminazione solo manuale.</div>'
+            : `<div class="line">
+                ${b.local ? '<label><input type="radio" name="scope" value="local" /> locale</label>' : ""}
+                ${b.remote ? '<label><input type="radio" name="scope" value="remote" /> remoto</label>' : ""}
+                ${b.local && b.remote ? '<label><input type="radio" name="scope" value="both" checked /> entrambi</label>' : ""}
+                ${unmerged ? '<label style="color:var(--c-stale)"><input type="checkbox" id="del-force" /> forza (perde i commit)</label>' : ""}
+                <button class="danger" id="btn-delete">Prune</button>
+              </div>`
+        }
+      </div>`
+      }
+    </section>`;
+  $("drawer-close").addEventListener("click", () => void select(null));
+  $("btn-branch").addEventListener("click", () => {
+    const name = ($("new-branch-name") as HTMLInputElement).value.trim();
+    if (!name) {
+      toast("Indica il nome della nuova variante", "err");
+      return;
+    }
+    void runCreateBranch(b.name, name, ($("new-branch-push") as HTMLInputElement).checked, ($("new-branch-checkout") as HTMLInputElement).checked);
+  });
+  document.getElementById("btn-merge")?.addEventListener("click", () => {
+    const into = ($("merge-into") as HTMLSelectElement).value;
+    const push = ($("merge-push") as HTMLInputElement).checked;
+    void runMerge(b.name, into, push);
+  });
+  document.getElementById("btn-delete")?.addEventListener("click", () => {
+    const scopeEl = drawerEl.querySelector<HTMLInputElement>('input[name="scope"]:checked');
+    const scope = (scopeEl?.value ?? (b.local ? "local" : "remote")) as DeleteRequest["scope"];
+    const force = (document.getElementById("del-force") as HTMLInputElement | null)?.checked ?? false;
+    void runDelete(b.name, scope, force);
+  });
+  if (!b.local && !b.remote) return;
+  const onlyOne = drawerEl.querySelectorAll('input[name="scope"]');
+  if (onlyOne.length === 1) (onlyOne[0] as HTMLInputElement).checked = true;
+}
+
+function renderCommits(commits: CommitInfo[]): string {
+  if (commits.length === 0) return '<li class="meta">nessun commit proprio</li>';
+  return commits
+    .map((c) => `<li><span class="sha">${esc(c.sha.slice(0, 8))}</span><span>${esc(c.subject)}<br/><span class="who">${esc(c.author)} · ${esc(fmtDate(c.date))}</span></span></li>`)
+    .join("");
+}
+
+function renderAll(): void {
+  renderHeader();
+  renderList();
+  renderTimelineView();
+  renderDrawer();
+}
+
+/* ------------------------------------------------------------------ modal */
+
+interface ModalOptions {
+  title: string;
+  html: string;
+  confirmLabel?: string;
+  confirmClass?: string;
+  stamp?: "delete" | "merge" | "info";
+  stampText?: string;
+  onConfirm?: () => Promise<void> | void;
+}
+
+function openModal(o: ModalOptions): void {
+  modalEl.classList.remove("hidden");
+  const stamp = o.stamp ?? (o.confirmClass === "danger" ? "delete" : o.onConfirm ? "merge" : "info");
+  const stampText = o.stampText ?? (stamp === "delete" ? "Prune order" : stamp === "merge" ? "Reconverge" : "Record");
+  modalEl.innerHTML = `<div class="box">
+    <div class="head"><svg class="emblem" aria-hidden="true"><use href="#tva-emblem"/></svg><div><div class="form-id">TVA · Form TK-${o.onConfirm ? "01 · Action order" : "02 · Record"}</div><h2>${esc(o.title)}</h2></div></div>
+    <span class="big-stamp ${stamp}">${esc(stampText)}</span>
+    <div class="body">${o.html}</div>
+    <div class="foot">
+      <span class="sign">${o.onConfirm ? "Firma dell'analista richiesta per procedere." : `Archiviato ${new Date().toLocaleString("it-IT")}`}</span>
+      <div class="btns">
+        <button id="modal-cancel">${o.onConfirm ? "Annulla" : "Chiudi"}</button>
+        ${o.onConfirm ? `<button id="modal-ok" class="${o.confirmClass ?? "primary"}">${esc(o.confirmLabel ?? "Autorizza")}</button>` : ""}
+      </div>
+    </div></div>`;
+  $("modal-cancel").addEventListener("click", closeModal);
+  document.getElementById("modal-ok")?.addEventListener("click", async () => {
+    const btn = $("modal-ok") as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "Elaborazione…";
+    await o.onConfirm?.();
+  });
+}
+
+function closeModal(): void {
+  modalEl.classList.add("hidden");
+  modalEl.innerHTML = "";
+}
+
+function planHtml(r: ActionResult): string {
+  return `${r.plan.warnings.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
+    <div class="note">Comandi che verranno eseguiti in <b>${esc(state.snap?.repo.path ?? "")}</b>:</div>
+    <pre>${esc(r.plan.commands.join("\n"))}</pre>`;
+}
+
+function resultHtml(r: ActionResult): string {
+  return `<div class="${r.ok ? "ok" : "err"}">${r.ok ? "✓ ESEGUITO · timeline aggiornata" : "✗ RESPINTO · " + esc(r.error ?? "Errore")}</div>
+    <pre class="out">${esc(r.output.join("\n") || "(nessun output)")}</pre>`;
+}
+
+/* ------------------------------------------------------------------ actions */
+
+async function runMerge(branch: string, into: string, push: boolean): Promise<void> {
+  if (!state.repoId) return;
+  let dry: ActionResult;
+  try {
+    dry = await api.merge(state.repoId, { branch, into, push, dryRun: true });
+  } catch (e) {
+    toast(String(e), "err");
+    return;
+  }
+  if (!dry.ok) {
+    openModal({ title: "Merge non autorizzabile", stamp: "delete", stampText: "Denied", html: `<div class="err">${esc(dry.error ?? "")}</div>${planHtml(dry)}` });
+    return;
+  }
+  openModal({
+    title: dry.plan.title,
+    html: planHtml(dry),
+    confirmLabel: push ? "Autorizza merge + push" : "Autorizza merge",
+    onConfirm: async () => {
+      const res = await api.merge(state.repoId!, { branch, into, push, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      openModal({ title: dry.plan.title, html: planHtml(dry) + resultHtml(res) });
+      toast(res.ok ? `${branch} riconvergito nella timeline ${into}` : `Merge respinto: ${res.error}`, res.ok ? "ok" : "err");
+      await loadSnapshot(true);
+    }
+  });
+}
+
+async function runDelete(branch: string, scope: DeleteRequest["scope"], force: boolean): Promise<void> {
+  if (!state.repoId) return;
+  let dry: ActionResult;
+  try {
+    dry = await api.delete(state.repoId, { branch, scope, force, dryRun: true });
+  } catch (e) {
+    toast(String(e), "err");
+    return;
+  }
+  if (!dry.ok) {
+    openModal({ title: "Pruning non autorizzabile", stamp: "delete", stampText: "Denied", html: `<div class="err">${esc(dry.error ?? "")}</div>${planHtml(dry)}` });
+    return;
+  }
+  openModal({
+    title: dry.plan.title,
+    html: planHtml(dry),
+    confirmLabel: "Autorizza pruning",
+    confirmClass: "danger",
+    onConfirm: async () => {
+      const res = await api.delete(state.repoId!, { branch, scope, force, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      openModal({ title: dry.plan.title, html: planHtml(dry) + resultHtml(res) });
+      toast(res.ok ? `Variante ${branch} potata dalla timeline` : `Pruning respinto: ${res.error}`, res.ok ? "ok" : "err");
+      if (res.ok) {
+        markPruning(timelineEl, branch);
+        state.checked.delete(branch);
+        await new Promise((r) => setTimeout(r, 900));
+        if (state.selected === branch) state.selected = null;
+      }
+      await loadSnapshot(true);
+    }
+  });
+}
+
+async function bulkPrune(): Promise<void> {
+  if (!state.repoId || !state.snap) return;
+  const names = [...state.checked].filter((n) => state.snap!.branches.some((b) => b.name === n));
+  if (names.length === 0) return;
+  const dries = await Promise.all(names.map((n) => api.delete(state.repoId!, { branch: n, scope: "both", dryRun: true }).catch((e) => ({ ok: false, dryRun: true, plan: { title: n, commands: [], warnings: [] }, output: [], error: String(e) } as ActionResult))));
+  const bad = dries.filter((d) => !d.ok);
+  const good = names.filter((_, i) => dries[i].ok);
+  openModal({
+    title: `Pota ${good.length} varianti`,
+    html: `${bad.map((d, i) => `<div class="warn">⚠ ${esc(names[dries.indexOf(d)] ?? "")}: ${esc(d.error ?? "")}</div>`).join("")}
+      ${dries.flatMap((d) => d.plan.warnings).map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
+      <div class="note">Comandi (locale + remoto per ogni branch):</div>
+      <pre>${esc(dries.filter((d) => d.ok).flatMap((d) => d.plan.commands).join("\n"))}</pre>`,
+    confirmLabel: `Autorizza pruning (${good.length})`,
+    confirmClass: "danger",
+    onConfirm: async () => {
+      const results: string[] = [];
+      for (const n of good) {
+        const res = await api.delete(state.repoId!, { branch: n, scope: "both", dryRun: false }).catch((e) => ({ ok: false, error: String(e), output: [] } as unknown as ActionResult));
+        results.push(`${res.ok ? "✓" : "✗"} ${n}${res.ok ? "" : " — " + res.error}`);
+        if (res.ok) {
+          markPruning(timelineEl, n);
+          state.checked.delete(n);
+        }
+      }
+      await new Promise((r) => setTimeout(r, 900));
+      openModal({ title: "Pruning completato", stampText: "Pruned", html: `<pre>${esc(results.join("\n"))}</pre>` });
+      state.selected = null;
+      await loadSnapshot(true);
+    }
+  });
+}
+
+async function runCreateBranch(from: string, name: string, push: boolean, checkout: boolean): Promise<void> {
+  if (!state.repoId) return;
+  let dry: ActionResult;
+  try {
+    dry = await api.branch(state.repoId, { name, from, push, checkout, dryRun: true });
+  } catch (e) {
+    toast(String(e), "err");
+    return;
+  }
+  if (!dry.ok) {
+    openModal({ title: "Creazione non autorizzabile", stamp: "delete", stampText: "Denied", html: `<div class="err">${esc(dry.error ?? "")}</div>${planHtml(dry)}` });
+    return;
+  }
+  openModal({
+    title: dry.plan.title,
+    html: planHtml(dry),
+    stampText: "New variant",
+    confirmLabel: push ? "Autorizza + push" : "Autorizza",
+    onConfirm: async () => {
+      const res = await api.branch(state.repoId!, { name, from, push, checkout, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      openModal({ title: dry.plan.title, stampText: res.ok ? "Created" : "Denied", stamp: res.ok ? "merge" : "delete", html: planHtml(dry) + resultHtml(res) });
+      toast(res.ok ? `Variante ${name} creata da ${from}` : `Creazione respinta: ${res.error}`, res.ok ? "ok" : "err");
+      await loadSnapshot(true);
+      if (res.ok) await select(name);
+    }
+  });
+}
+
+async function showRepos(dir?: string): Promise<void> {
+  let listing: Awaited<ReturnType<typeof api.fsList>> | null = null;
+  let listErr = "";
+  try {
+    listing = await api.fsList(dir);
+  } catch (e) {
+    listErr = String(e);
+  }
+  const repos = await api.repos().catch(() => state.repos);
+  openModal({
+    title: "Repository sotto osservazione",
+    stampText: "Registry",
+    html: `
+      <ul class="repos">${repos
+        .map(
+          (r) => `<li><span><b>${esc(r.name)}</b><br/><span class="note">${esc(r.path)}${r.exists ? "" : " · <span class='err'>cartella non trovata</span>"}</span></span>
+            <button class="danger small" data-remove="${esc(r.id)}" title="Toglie il repository dalla configurazione (non tocca i file)">Rimuovi</button></li>`
+        )
+        .join("")}</ul>
+      <div class="eyebrow" style="color:#a3301c">Aggiungi un repository · sfoglia le cartelle del Mac</div>
+      <div class="line" style="display:flex;gap:8px;align-items:center">
+        <button class="small" id="fs-up" ${listing?.parent ? "" : "disabled"}>↑ Su</button>
+        <input type="text" id="fs-path" value="${esc(listing?.path ?? dir ?? "")}" style="flex:1" placeholder="/percorso/della/cartella" />
+        <button class="small" id="fs-go">Vai</button>
+      </div>
+      ${listErr ? `<div class="warn">${esc(listErr)}</div>` : ""}
+      ${
+        listing?.isGit
+          ? `<div class="line" style="display:flex;gap:8px;align-items:center"><span class="ok">✓ questa cartella è un repository git</span><span class="spacer"></span><button class="primary small" data-add="${esc(listing.path)}">Aggiungi ${esc(listing.path.split("/").pop() ?? "")}</button></div>`
+          : ""
+      }
+      <ul class="fs">${(listing?.entries ?? [])
+        .map(
+          (e) => `<li><span class="fs-name" data-open="${esc(e.path)}">${e.isGit ? "◆" : "▸"} ${esc(e.name)}</span>${
+            e.isGit ? `<button class="primary small" data-add="${esc(e.path)}">Aggiungi</button>` : ""
+          }</li>`
+        )
+        .join("")}</ul>
+      <div class="note">◆ = repository git. Il nuovo repository usa come basi develop/main/master (le prime che esistono) e protegge develop, master, main, release/*, hotfix/*; puoi affinare in repos.config.json.</div>`
+  });
+  modalEl.querySelector("#fs-up")?.addEventListener("click", () => void showRepos(listing?.parent ?? undefined));
+  modalEl.querySelector("#fs-go")?.addEventListener("click", () => void showRepos((modalEl.querySelector("#fs-path") as HTMLInputElement).value.trim()));
+  modalEl.querySelector("#fs-path")?.addEventListener("keydown", (ev) => {
+    const { key: pressed } = ev as KeyboardEvent;
+    if (pressed === "Enter") void showRepos((ev.target as HTMLInputElement).value.trim());
+  });
+  modalEl.querySelectorAll<HTMLElement>("[data-open]").forEach((el) => el.addEventListener("click", () => void showRepos(el.dataset.open)));
+  modalEl.querySelectorAll<HTMLElement>("[data-add]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      try {
+        const repo = await api.addRepo({ path: el.dataset.add! });
+        toast(`Repository ${repo.name} aggiunto`);
+        state.repos = await api.repos();
+        closeModal();
+        await selectRepo(repo.id);
+      } catch (e) {
+        toast(String(e), "err");
+      }
+    })
+  );
+  modalEl.querySelectorAll<HTMLElement>("[data-remove]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const id = el.dataset.remove!;
+      const r = repos.find((x) => x.id === id);
+      openModal({
+        title: `Rimuovi ${r?.name ?? id} dall'osservazione`,
+        stampText: "Remove",
+        confirmLabel: "Rimuovi dalla lista",
+        confirmClass: "danger",
+        html: `<div class="note">Il repository viene tolto solo dalla configurazione di Timekeeper: nessun file o branch viene toccato.</div>`,
+        onConfirm: async () => {
+          try {
+            await api.removeRepo(id);
+            state.repos = await api.repos();
+            closeModal();
+            toast(`${r?.name ?? id} rimosso dalla lista`);
+            if (state.repoId === id) {
+              state.repoId = null;
+              state.snap = null;
+              const next = state.repos[0]?.id;
+              if (next) await selectRepo(next);
+              else renderAll();
+            } else renderHeader();
+          } catch (e) {
+            toast(String(e), "err");
+          }
+        }
+      });
+    })
+  );
+}
+
+async function doFetch(): Promise<void> {
+  if (!state.repoId) return;
+  setLoading(true, "Sync in corso");
+  try {
+    const r = await api.fetch(state.repoId);
+    toast(r.ok ? "Remoto sincronizzato (fetch --prune)" : `Fetch fallito: ${r.error}`, r.ok ? "ok" : "err");
+  } catch (e) {
+    toast(String(e), "err");
+  }
+  await loadSnapshot(true);
+}
+
+async function showAudit(): Promise<void> {
+  const entries = await api.audit(state.repoId ?? undefined).catch(() => []);
+  openModal({
+    title: "Registro azioni",
+    html: entries.length
+      ? `<ul class="audit">${entries.map((e) => `<li><span class="meta">${esc(new Date(e.ts).toLocaleString("it-IT"))}</span><span class="${e.ok ? "ok" : "err"}">${esc(e.action)}</span><span>${esc(e.summary)}</span></li>`).join("")}</ul>`
+      : '<div class="note">Nessuna azione eseguita finora.</div>'
+  });
+}
+
+/* ------------------------------------------------------------------ data flow */
+
+function setLoading(on: boolean, label = "Please hold"): void {
+  state.loading = on;
+  timelineEl.querySelector(".loading")?.remove();
+  if (on) {
+    const d = document.createElement("div");
+    d.className = "loading";
+    d.innerHTML = `<svg class="hourglass" aria-hidden="true"><use href="#tva-hourglass"/></svg><span>${esc(label)}</span><small>analisi delle timeline in corso…</small>`;
+    timelineEl.appendChild(d);
+  }
+}
+
+async function select(name: string | null): Promise<void> {
+  state.selected = name;
+  state.commits = null;
+  renderList();
+  renderTimelineView();
+  renderDrawer();
+  if (name && state.repoId) {
+    try {
+      const commits = await api.commits(state.repoId, name);
+      if (state.selected === name) {
+        state.commits = commits;
+        const ul = document.getElementById("commits");
+        if (ul) ul.innerHTML = renderCommits(commits);
+      }
+    } catch (e) {
+      toast(String(e), "err");
+    }
+  }
+}
+
+async function loadSnapshot(refresh: boolean): Promise<void> {
+  if (!state.repoId) return;
+  setLoading(true);
+  try {
+    state.snap = await api.snapshot(state.repoId, refresh);
+    if (state.selected && !state.snap.branches.some((b) => b.name === state.selected)) state.selected = null;
+    for (const n of [...state.checked]) if (!state.snap.branches.some((b) => b.name === n)) state.checked.delete(n);
+  } catch (e) {
+    state.snap = null;
+    toast(String(e), "err");
+  }
+  setLoading(false);
+  renderAll();
+}
+
+async function selectRepo(id: string): Promise<void> {
+  state.repoId = id;
+  localStorage.setItem("tk.repo", id);
+  state.selected = null;
+  state.checked.clear();
+  state.snap = null;
+  renderAll();
+  await loadSnapshot(false);
+}
+
+async function boot(): Promise<void> {
+  try {
+    state.repos = await api.repos();
+  } catch (e) {
+    toast(`Server non raggiungibile: ${String(e)}`, "err");
+    return;
+  }
+  const id = state.repos.some((r) => r.id === state.repoId) ? state.repoId! : state.repos[0]?.id;
+  if (id) await selectRepo(id);
+  else renderAll();
+}
+
+window.addEventListener("resize", () => renderTimelineView());
+void boot();
+window.addEventListener("keydown", (ev) => {
+  const { key: pressed } = ev;
+  if (pressed !== "Escape") return;
+  if (!modalEl.classList.contains("hidden")) closeModal();
+  else if (state.selected) void select(null);
+});
