@@ -29,9 +29,6 @@ npm run build && npm start
 Variabili d'ambiente: `PORT` (default 4747), `TIMEKEEPER_CONFIG` (percorso del file di configurazione),
 `TIMEKEEPER_DATA` (cartella per cache e registro). Il server ascolta solo su `127.0.0.1`.
 
-> Su questa macchina il registry npm globale punta a un CodeArtifact aziendale il cui token era scaduto:
-> `esbuild`, `typescript` e `@types/node` sono stati collegati con symlink da
-> `digital_mobile_app_v2/node_modules`. Su un'altra macchina basta un normale `npm install`.
 
 ## Configurazione dei repository
 
@@ -42,8 +39,8 @@ Variabili d'ambiente: `PORT` (default 4747), `TIMEKEEPER_CONFIG` (percorso del f
   "staleDays": 60,
   "repos": [
     {
-      "id": "myedison-v2",
-      "name": "digital_mobile_app_v2",
+      "id": "my-app",
+      "name": "my_app",
       "path": "/percorso/assoluto/del/clone",
       "baseBranches": ["develop", "master", "main"],
       "protectedPatterns": ["develop", "master", "main", "release/*", "hotfix/*"]
