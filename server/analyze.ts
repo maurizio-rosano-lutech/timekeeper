@@ -53,6 +53,14 @@ export class RelationCache {
     this.dates.set(`pair:${a}:${b}`, mb);
     this.dirty = true;
   }
+  getAncestor(a: string, b: string): boolean | undefined {
+    const v = this.dates.get(`anc:${a}:${b}`);
+    return v === undefined ? undefined : v === "1";
+  }
+  setAncestor(a: string, b: string, yes: boolean): void {
+    this.dates.set(`anc:${a}:${b}`, yes ? "1" : "0");
+    this.dirty = true;
+  }
   getDate(sha: string): string | undefined {
     return this.dates.get(sha);
   }
@@ -154,7 +162,7 @@ function classify(b: Omit<BranchInfo, "status" | "suggestion">, staleDays: numbe
   return { status, suggestion: { action, reason } };
 }
 
-export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cache: RelationCache): Promise<RepoSnapshot> {
+export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cache: RelationCache, viewBase?: string): Promise<RepoSnapshot> {
   const t0 = Date.now();
   const cwd = cfg.path;
   const staleDays = cfg.staleDays ?? defaultStaleDays;
@@ -193,13 +201,16 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
   const bases = cfg.baseBranches.filter((b) => byName.has(b));
   if (bases.length === 0) throw new Error(`Nessuna base tra [${cfg.baseBranches.join(", ")}] esiste in ${cfg.name}`);
   const primaryBase = bases[0];
+  // Any branch can be looked at as if it were the sacred line; only the configured bases stay sacred.
+  const view = viewBase && byName.has(viewBase) && !bases.includes(viewBase) ? viewBase : undefined;
+  const relBases = view ? [...bases, view] : bases;
   const baseRefOf = (b: string): string => (byName.get(b)?.remote ? `${remote}/${b}` : b);
   const baseShaOf = (b: string): string => (byName.get(b)!.remote ?? byName.get(b)!.local!).sha;
 
   // Bulk merged detection per base.
   const mergedSets = new Map<string, Set<string>>();
   await Promise.all(
-    bases.map(async (b) => {
+    relBases.map(async (b) => {
       const out = await git(cwd, ["for-each-ref", "--merged", baseRefOf(b), "--format=%(objectname)", "refs/heads", "refs/remotes"]);
       mergedSets.set(b, new Set(lines(out)));
     })
@@ -214,7 +225,7 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
       const e = byName.get(name)!;
       const tip = e.remote ?? e.local!;
       const relations: BaseRelation[] = [];
-      for (const b of bases) {
+      for (const b of relBases) {
         if (b === name) continue;
         const baseRef = baseRefOf(b);
         const baseSha = baseShaOf(b);
@@ -312,6 +323,44 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
   // Break accidental cycles (A parent of B and B parent of A).
   for (const [child, v] of parentOf) if (parentOf.get(v.name)?.name === child) parentOf.delete(child);
 
+  // For a view base, tell the branches that really belong to its life (forked from its own commits, or merged
+  // into it after it was born) from the ones that merely share the trunk history before its fork point.
+  if (view) {
+    const viewRel = partials.find((p) => p.name === view)?.relations.find((r) => r.base === primaryBase);
+    const viewFork = viewRel?.forkSha ?? "";
+    const viewMerge = viewRel?.merged ? viewRel.mergeSha ?? null : null;
+    const isAncestor = async (anc: string, sha: string): Promise<boolean> => {
+      let v = cache.getAncestor(anc, sha);
+      if (v === undefined) {
+        v = (await gitTry(cwd, ["merge-base", "--is-ancestor", anc, sha])).ok;
+        cache.setAncestor(anc, sha, v);
+      }
+      return v;
+    };
+    await pMap(
+      partials.filter((p) => p.name !== view),
+      async (p) => {
+        const r = p.relations.find((x) => x.base === view);
+        if (!r) return;
+        if (bases.includes(p.name)) {
+          r.related = false; // a sacred line is never a child of a variant
+          return;
+        }
+        if (!viewFork) {
+          r.related = true; // the view base has no fork point from the trunk: everything is on its line
+          return;
+        }
+        const after = async (sha: string | null | undefined): Promise<boolean> => !!sha && sha !== viewFork && (await isAncestor(viewFork, sha));
+        // Once the view base is merged into the trunk, branches cut from the trunk afterwards inherit its
+        // commits without ever having been created from it.
+        const trunkFork = p.relations.find((x) => x.base === primaryBase)?.forkSha;
+        const viaTrunk = !!viewMerge && !!trunkFork && (await isAncestor(viewMerge, trunkFork));
+        r.related = ((await after(r.forkSha)) && !viaTrunk) || (r.merged && (await after(r.mergeSha)));
+      },
+      8
+    );
+  }
+
   // Resolve commit dates (fork points and merge commits) in one batch.
   const wanted = new Set<string>();
   for (const v of parentOf.values()) if (!cache.getDate(v.forkSha)) wanted.add(v.forkSha);
@@ -373,6 +422,7 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
     remote,
     bases,
     primaryBase,
+    viewBase: view,
     staleDays,
     branches,
     stats,

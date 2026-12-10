@@ -13,7 +13,13 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 export const api = {
   repos: () => call<RepoSummary[]>("GET", "/api/repos"),
-  snapshot: (id: string, refresh = false) => call<RepoSnapshot>("GET", `/api/repos/${encodeURIComponent(id)}/snapshot${refresh ? "?refresh=1" : ""}`),
+  snapshot: (id: string, refresh = false, base?: string) => {
+    const q = new URLSearchParams();
+    if (refresh) q.set("refresh", "1");
+    if (base) q.set("base", base);
+    const qs = q.toString();
+    return call<RepoSnapshot>("GET", `/api/repos/${encodeURIComponent(id)}/snapshot${qs ? "?" + qs : ""}`);
+  },
   commits: (id: string, branch: string) => call<CommitInfo[]>("GET", `/api/repos/${encodeURIComponent(id)}/commits?branch=${encodeURIComponent(branch)}`),
   fetch: (id: string) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/fetch`),
   merge: (id: string, req: MergeRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/merge`, req),

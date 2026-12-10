@@ -39,6 +39,8 @@ export interface BaseRelation {
   forkDate: string;
   mergeSha?: string;
   mergeDate?: string;
+  /** For a non-sacred view base: false when the branch only shares the base's ancestry (never forked from it nor merged into it). */
+  related?: boolean;
 }
 
 export type BranchStatus = "base" | "release" | "merged" | "active" | "stale" | "gone";
@@ -82,6 +84,8 @@ export interface RepoSnapshot {
   remote: string | null;
   bases: string[];
   primaryBase: string;
+  /** Extra branch (not sacred) the relations were also computed against, when requested. */
+  viewBase?: string;
   staleDays: number;
   branches: BranchInfo[];
   stats: RepoStats;

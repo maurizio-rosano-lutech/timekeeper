@@ -41,35 +41,6 @@
         <path d="M38 78 H62 L50 58 Z" fill="url(#sand-grad)" />
         <path d="M40 22 H60 L50 38 Z" fill="url(#sand-grad)" opacity="0.6" />
       </symbol>
-      <symbol id="tva-mascot" viewBox="0 0 120 140">
-        <!-- Original cartoon clock mascot (rubber-hose style). Not a reproduction of any show asset. -->
-        <g class="legs" stroke="#1a0d05" stroke-width="3" stroke-linecap="round" fill="#1a0d05">
-          <line x1="50" y1="100" x2="46" y2="124" /><line x1="70" y1="100" x2="74" y2="124" />
-          <ellipse cx="42" cy="127" rx="8" ry="4" /><ellipse cx="78" cy="127" rx="8" ry="4" />
-        </g>
-        <g class="arm-left" stroke="#1a0d05" stroke-width="3" stroke-linecap="round" fill="none">
-          <path d="M30 70 C 18 80, 14 92, 20 102" />
-          <circle cx="21" cy="105" r="5" fill="#fffdf6" stroke-width="2" />
-        </g>
-        <g class="arm-wave" stroke="#1a0d05" stroke-width="3" stroke-linecap="round" fill="none">
-          <path d="M92 66 C 104 56, 108 44, 104 32" />
-          <circle cx="103" cy="29" r="5.5" fill="#fffdf6" stroke-width="2" />
-        </g>
-        <circle cx="60" cy="62" r="42" fill="#c9561a" stroke="#6e2e0c" stroke-width="3" />
-        <circle cx="60" cy="62" r="35" fill="url(#face-grad)" stroke="#ee8424" stroke-width="1.5" />
-        <g stroke="#6e2e0c" stroke-width="2.2" stroke-linecap="round">
-          <line x1="60" y1="30" x2="60" y2="34" /><line x1="60" y1="90" x2="60" y2="94" />
-          <line x1="28" y1="62" x2="32" y2="62" /><line x1="88" y1="62" x2="92" y2="62" />
-        </g>
-        <g class="eyes">
-          <ellipse cx="49" cy="56" rx="6.5" ry="8" fill="#fffdf6" stroke="#1a0d05" stroke-width="1.5" />
-          <ellipse cx="71" cy="56" rx="6.5" ry="8" fill="#fffdf6" stroke="#1a0d05" stroke-width="1.5" />
-          <circle cx="51" cy="58" r="3" fill="#1a0d05" /><circle cx="73" cy="58" r="3" fill="#1a0d05" />
-          <circle cx="52" cy="57" r="1" fill="#fffdf6" /><circle cx="74" cy="57" r="1" fill="#fffdf6" />
-        </g>
-        <path d="M46 72 Q 60 84, 74 72" fill="#1a0d05" />
-        <path d="M50 74 Q 60 80, 70 74" fill="#ff6f61" />
-      </symbol>
       <symbol id="tva-clock" viewBox="0 0 100 100">
         <circle cx="50" cy="50" r="47" fill="#c9561a" stroke="#6e2e0c" stroke-width="3" />
         <circle cx="50" cy="50" r="39" fill="url(#face-grad)" stroke="#ee8424" stroke-width="1.5" />
@@ -88,7 +59,61 @@
   </svg>
 
   <div id="app" class="app">
-    <header id="header" class="header"></header>
+    <header id="header" class="header">
+      <div class="brand">
+        <svg class="emblem" aria-hidden="true"><use href="#tva-emblem"/></svg>
+        <div class="text"><span class="title">TIMEKEEPER</span><span class="sub">Time Variance Authority · Branch Office</span><span class="motto">For all time. Always.</span></div>
+        <div class="mascot-wrap" id="mascot-wrap" title="Minute, la mascotte dell'ufficio">
+          <div class="bubble" id="bubble" hidden></div>
+          <!-- Original rubber-hose clock mascot; every part is a group so CSS/JS can animate it. -->
+          <svg class="mascot" id="clock" viewBox="0 0 120 140" aria-hidden="true">
+            <g class="body">
+              <g class="legs" stroke="#2a1608" stroke-width="3.2" stroke-linecap="round" fill="#2a1608">
+                <g class="leg leg-l"><line x1="50" y1="100" x2="46" y2="124" stroke="#f0d9a8" /><ellipse cx="42" cy="127" rx="8" ry="4" stroke="#f0d9a8" stroke-width="1.5" /></g>
+                <g class="leg leg-r"><line x1="70" y1="100" x2="74" y2="124" stroke="#f0d9a8" /><ellipse cx="78" cy="127" rx="8" ry="4" stroke="#f0d9a8" stroke-width="1.5" /></g>
+              </g>
+              <g class="arm arm-left" stroke="#f0d9a8" stroke-width="3.2" stroke-linecap="round" fill="none">
+                <path d="M30 70 C 18 80, 14 92, 20 102" />
+                <circle cx="21" cy="105" r="5.5" fill="#fffdf6" stroke="#2a1608" stroke-width="2" />
+              </g>
+              <g class="arm arm-right" stroke="#f0d9a8" stroke-width="3.2" stroke-linecap="round" fill="none">
+                <path d="M92 66 C 104 56, 108 44, 104 32" />
+                <circle cx="103" cy="29" r="6" fill="#fffdf6" stroke="#2a1608" stroke-width="2" />
+              </g>
+              <g class="head">
+                <circle cx="60" cy="62" r="42" fill="#c9561a" stroke="#6e2e0c" stroke-width="3" />
+                <circle cx="60" cy="62" r="35" fill="url(#face-grad)" stroke="#ee8424" stroke-width="1.5" />
+                <g stroke="#6e2e0c" stroke-width="2.2" stroke-linecap="round">
+                  <line x1="60" y1="30" x2="60" y2="34" /><line x1="60" y1="90" x2="60" y2="94" />
+                  <line x1="28" y1="62" x2="32" y2="62" /><line x1="88" y1="62" x2="92" y2="62" />
+                </g>
+                <g class="brows" stroke="#1a0d05" stroke-width="2.4" stroke-linecap="round" fill="none">
+                  <path class="brow brow-l" d="M42 45 Q 49 41, 56 45" />
+                  <path class="brow brow-r" d="M64 45 Q 71 41, 78 45" />
+                </g>
+                <g class="eyes">
+                  <ellipse cx="49" cy="56" rx="6.5" ry="8" fill="#fffdf6" stroke="#1a0d05" stroke-width="1.5" />
+                  <ellipse cx="71" cy="56" rx="6.5" ry="8" fill="#fffdf6" stroke="#1a0d05" stroke-width="1.5" />
+                  <g class="pupils">
+                    <circle cx="50" cy="57" r="3" fill="#1a0d05" /><circle cx="72" cy="57" r="3" fill="#1a0d05" />
+                    <circle cx="51" cy="56" r="1" fill="#fffdf6" /><circle cx="73" cy="56" r="1" fill="#fffdf6" />
+                  </g>
+                </g>
+                <g class="mouth">
+                  <g class="smile"><path d="M46 72 Q 60 84, 74 72" fill="#1a0d05" /><path d="M50 74 Q 60 80, 70 74" fill="#ff6f61" /></g>
+                  <g class="talk"><ellipse cx="60" cy="76" rx="9" ry="7" fill="#1a0d05" /><ellipse cx="60" cy="80" rx="5" ry="3" fill="#ff6f61" /></g>
+                </g>
+                <g class="hands">
+                  <line class="hand h" x1="60" y1="62" x2="60" y2="44" /><line class="hand m" x1="60" y1="62" x2="60" y2="38" /><line class="hand s" x1="60" y1="67" x2="60" y2="36" />
+                  <circle cx="60" cy="62" r="2.2" fill="#3a1a05" />
+                </g>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div id="header-dyn" class="header-dyn"></div>
+    </header>
     <main class="main">
       <aside id="list" class="list"></aside>
       <section id="timeline" class="timeline"></section>

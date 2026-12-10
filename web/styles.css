@@ -88,17 +88,58 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
 .brand .title { font-family: var(--font-display); font-size: 21px; font-weight: 900; letter-spacing: 0.28em; color: var(--amber-hi); text-shadow: var(--glow-amber); }
 .brand .sub { font-size: 9.5px; letter-spacing: 0.3em; color: var(--fg-mute); text-transform: uppercase; margin-top: 4px; }
 .brand .motto { font-family: var(--font-type); font-size: 11px; color: var(--tan); margin-top: 3px; }
-.mascot { width: 64px; height: 74px; overflow: visible; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); }
-.mascot .hand { stroke: #3a1a05; stroke-linecap: round; }
+.header-dyn { display: contents; }
+/* Minute, the mascot: every part is a group with its own idle loop; moods and talking are classes toggled by mascot.ts. */
+.mascot-wrap { position: relative; cursor: pointer; user-select: none; }
+.mascot { width: 68px; height: 78px; overflow: visible; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); --px: 0px; --py: 0px; }
+.mascot * { transform-box: view-box; }
+.mascot .body { transform-origin: 60px 127px; animation: bounce 2.4s ease-in-out infinite; }
+.mascot .head { transform-origin: 60px 100px; animation: tilt 5.2s ease-in-out infinite; }
+.mascot .leg { transform-origin: 60px 100px; }
+.mascot .leg-l { animation: step-l 2.4s ease-in-out infinite; }
+.mascot .leg-r { animation: step-r 2.4s ease-in-out infinite; }
+.mascot .arm-left { transform-origin: 30px 70px; animation: sway 3.2s ease-in-out infinite; }
+.mascot .arm-right { transform-origin: 92px 66px; animation: sway-r 3.6s ease-in-out infinite; }
+.mascot.wave .arm-right, .mascot.happy .arm-right { animation: wave 0.55s ease-in-out infinite; }
+.mascot .eyes { transform-origin: 60px 56px; transition: transform 0.08s; }
+.mascot.blink .eyes { transform: scaleY(0.08); }
+.mascot .pupils { transform: translate(var(--px), var(--py)); transition: transform 0.12s ease-out; }
+.mascot .brows { transform-origin: 60px 45px; transition: transform 0.2s; }
+.mascot .talk { display: none; transform-origin: 60px 76px; }
+.mascot.talking .smile { display: none; }
+.mascot.talking .talk { display: block; animation: talk 0.26s steps(2, end) infinite; }
+.mascot .hand { stroke: #3a1a05; stroke-linecap: round; transform-origin: 60px 62px; }
 .mascot .hand.h { stroke-width: 3.2; }
 .mascot .hand.m { stroke-width: 2.4; }
-.mascot .hand.s { stroke: var(--alert); stroke-width: 1.3; }
-.mascot .arm-wave { transform-origin: 92px 66px; animation: wave 1.8s ease-in-out infinite; }
-.mascot .eyes { transform-origin: 60px 56px; animation: blink 4.6s ease-in-out infinite; }
-.mascot .arm-left { transform-origin: 30px 70px; animation: sway 3.2s ease-in-out infinite; }
-@keyframes wave { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(18deg); } }
-@keyframes blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.08); } }
+.mascot .hand.s { stroke: var(--alert); stroke-width: 1.3; transition: transform 0.28s cubic-bezier(0.2, 1.9, 0.4, 1); }
+.mascot.enter .body { animation: pop 0.8s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+.mascot.happy .body { animation: hop 0.55s ease-out infinite; }
+.mascot.happy .brows { transform: translateY(-3px); }
+.mascot.shock .body { animation: jump 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) 1 both; }
+.mascot.shock .eyes { transform: scale(1.3); }
+.mascot.shock .brows { transform: translateY(-5px) scaleX(1.15); }
+.mascot.shock .pupils { transform: translate(0, 0) scale(0.7); }
+.mascot.dizzy .head { animation: wobble 0.7s ease-in-out infinite; }
+.mascot.dizzy .brows { transform: rotate(-8deg) translateY(2px); }
+.mascot.dizzy .pupils { animation: spin-eyes 0.7s linear infinite; }
+.bubble { position: absolute; top: calc(100% - 4px); right: 0; z-index: 30; width: max-content; max-width: 260px; padding: 7px 11px; background: var(--paper); color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: 10px 2px 10px 10px; font-family: var(--font-type); font-size: 11px; line-height: 1.35; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); transform-origin: right top; }
+.bubble.in { animation: bubble-in 0.32s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.bubble::after { content: ""; position: absolute; right: -1.5px; top: -9px; width: 10px; height: 10px; background: var(--paper); border-right: 1.5px solid var(--ink); border-top: 1.5px solid var(--ink); clip-path: polygon(0 0, 100% 0, 100% 100%); }
+@keyframes bounce { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.035, 0.965) translateY(1px); } }
+@keyframes tilt { 0%, 100% { transform: rotate(-2.5deg); } 50% { transform: rotate(2.5deg); } }
+@keyframes step-l { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(5deg); } }
+@keyframes step-r { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-5deg); } }
+@keyframes wave { 0%, 100% { transform: rotate(-16deg); } 50% { transform: rotate(22deg); } }
 @keyframes sway { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(6deg); } }
+@keyframes sway-r { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(3deg); } }
+@keyframes talk { 0% { transform: scaleY(1); } 100% { transform: scaleY(0.35); } }
+@keyframes pop { 0% { transform: scale(0, 0); } 60% { transform: scale(1.15, 0.85); } 100% { transform: scale(1, 1); } }
+@keyframes hop { 0%, 100% { transform: translateY(0) scale(1, 1); } 30% { transform: translateY(-9px) scale(0.96, 1.06); } 60% { transform: translateY(0) scale(1.05, 0.94); } }
+@keyframes jump { 0% { transform: translateY(0) scale(1, 1); } 35% { transform: translateY(-16px) scale(0.9, 1.15); } 70% { transform: translateY(0) scale(1.1, 0.9); } 100% { transform: translateY(0) scale(1, 1); } }
+@keyframes wobble { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes spin-eyes { 0% { transform: translate(2px, 0); } 25% { transform: translate(0, 2px); } 50% { transform: translate(-2px, 0); } 75% { transform: translate(0, -2px); } 100% { transform: translate(2px, 0); } }
+@keyframes bubble-in { 0% { transform: scale(0.4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
 .tabs { display: flex; gap: 3px; align-items: flex-end; align-self: flex-end; }
 .tab { font-family: var(--font-type); font-size: 12px; padding: 7px 14px 6px; border: 1px solid var(--line); border-bottom: none; border-radius: 7px 7px 0 0;
   color: var(--tan); background: linear-gradient(180deg, #33200f, #241307); cursor: pointer; letter-spacing: 0.03em; position: relative; top: 2px; }
@@ -175,6 +216,7 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
   background: linear-gradient(168deg, rgba(255, 255, 255, 0.07) 0%, transparent 28%, transparent 72%, rgba(255, 255, 255, 0.025) 100%); }
 .screen-ticker { position: absolute; top: 14px; left: 30px; right: 30px; z-index: 2; display: flex; justify-content: space-between; gap: 14px;
   font-size: 9.5px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--tan); opacity: 0.85; pointer-events: none; }
+.screen-ticker span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .timeline svg { display: block; }
 .timeline .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--fg-mute); letter-spacing: 0.3em; text-transform: uppercase; font-family: var(--font-display); font-size: 11px; }
 .axis line { stroke: rgba(255, 201, 121, 0.09); }
@@ -189,6 +231,13 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
 .sacred-flow { fill: none; stroke: #ffffff; stroke-width: 1.6; stroke-dasharray: 3 26; stroke-linecap: round; animation: drift 6s linear infinite; opacity: 0.9; }
 .sacred-label { fill: #fff3d6; font-size: 10.5px; letter-spacing: 0.32em; font-family: var(--font-display); font-weight: 700; }
 .pulse { fill: #ffffff; filter: url(#glow); }
+/* A variant used as centre line: amber instead of the sacred white. */
+.sacred-g.variant .sacred-halo { stroke: rgba(255, 154, 31, 0.3); }
+.sacred-g.variant .sacred { stroke: var(--amber); stroke-dasharray: 14 6; }
+.sacred-g.variant .sacred-flow { stroke: #ffe9c7; }
+.sacred-g.variant .sacred-label { fill: var(--amber); }
+.sacred-g.variant .pulse { fill: var(--amber); }
+.chip.view { border-color: var(--amber); }
 @keyframes drift { to { stroke-dashoffset: -200; } }
 .branch .vein { stroke: none; opacity: 0.9; transition: opacity 0.2s; }
 .branch .center { fill: none; stroke: #fff3d6; stroke-width: 3.2; stroke-linecap: round; opacity: 0; transition: opacity 0.15s; }

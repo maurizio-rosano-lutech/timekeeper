@@ -111,8 +111,10 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
     return Math.max(0, Math.round((new Date(r.mergeDate ?? b.tip.date).getTime() - new Date(r.forkDate).getTime()) / 86_400_000));
   };
   const useParents = opts.base === snap.primaryBase;
+  // A variant used as the centre line only shows what was born from it or merged into it.
+  const sacredView = snap.bases.includes(opts.base);
 
-  const items = snap.branches.filter((b) => b.name !== opts.base && relOf(b) && opts.visible.has(b.name));
+  const items = snap.branches.filter((b) => b.name !== opts.base && relOf(b) && opts.visible.has(b.name) && (sacredView || relOf(b)!.related !== false));
   const inWindow = (b: BranchInfo): boolean => {
     const p = relOf(b)!;
     const start = new Date(p.forkDate).getTime();
@@ -220,11 +222,11 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
   const sacredPts: P[] = [];
   for (let px = PAD_L - 20; px <= width - PAD_R + 60; px += 6) sacredPts.push({ x: px, y: sacredY(px) });
   const sacredD = polyline(sacredPts);
-  const sacred = el("g", { class: "sacred-g" });
+  const sacred = el("g", { class: `sacred-g${sacredView ? "" : " variant"}` });
   sacred.appendChild(el("path", { class: "sacred-halo", d: sacredD }));
   sacred.appendChild(el("path", { class: "sacred", d: sacredD }));
   sacred.appendChild(el("path", { class: "sacred-flow", d: sacredD }));
-  sacred.appendChild(el("text", { class: "sacred-label", x: PAD_L, y: yBase - 14 }, `SACRED TIMELINE · ${opts.base.toUpperCase()}`));
+  sacred.appendChild(el("text", { class: "sacred-label", x: PAD_L, y: yBase - 14 }, sacredView ? `SACRED TIMELINE · ${opts.base.toUpperCase()}` : `VARIANT LINE · ${shortName(opts.base).toUpperCase()}`));
   const pulse = el("circle", { class: "pulse", r: 3 });
   pulse.appendChild(el("animateMotion", { dur: "11s", repeatCount: "indefinite", path: sacredD }));
   sacred.appendChild(pulse);
@@ -318,13 +320,13 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
   glass.className = "screen-glass";
   const ticker = document.createElement("div");
   ticker.className = "screen-ticker";
-  ticker.innerHTML = `<span>BRANCH ${esc(snap.repo.name.toUpperCase())} · ${shown.length} VARIANTI IN VISTA</span><span>${openB.length} APERTE · ${mergedB.length} RICONVERGITE</span><span>NOW ${esc(now.toLocaleDateString("it-IT"))} · ${esc(now.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }))}</span>`;
+  ticker.innerHTML = `<span>${sacredView ? `BRANCH ${esc(snap.repo.name.toUpperCase())} · ${shown.length} VARIANTI IN VISTA` : `LINE ${esc(shortName(opts.base).toUpperCase())} · ${shown.length} VARIANTI LEGATE`}</span><span>${openB.length} APERTE · ${mergedB.length} RICONVERGITE</span><span>NOW ${esc(now.toLocaleDateString("it-IT"))} · ${esc(now.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }))}</span>`;
   glass.appendChild(ticker);
   glass.appendChild(svg);
   if (shown.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Nessuna variante nell'intervallo selezionato";
+    empty.textContent = sacredView ? "Nessuna variante nell'intervallo selezionato" : `Nessuna variante nata da ${shortName(opts.base)} o confluita in lei nell'intervallo`;
     glass.appendChild(empty);
   }
   screen.appendChild(glass);

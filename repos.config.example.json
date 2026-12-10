@@ -6,8 +6,8 @@
       "id": "my-app",
       "name": "my_app",
       "path": "/absolute/path/to/your/clone",
-      "baseBranches": ["develop", "main", "master"],
-      "protectedPatterns": ["develop", "master", "main", "release/*", "hotfix/*"]
+      "baseBranches": ["develop", "devel", "master", "main"],
+      "protectedPatterns": ["develop", "devel", "master", "main", "release/*", "hotfix/*"]
     }
   ]
 }

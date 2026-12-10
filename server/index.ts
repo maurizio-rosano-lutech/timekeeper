@@ -61,11 +61,17 @@ function repoById(cfg: AppConfig, id: string) {
   return r;
 }
 
-async function snapshotFor(cfg: AppConfig, id: string, refresh: boolean): Promise<RepoSnapshot> {
+function forgetSnapshots(id: string): void {
+  for (const k of [...snapshots.keys()]) if (k === id || k.startsWith(`${id}@`)) snapshots.delete(k);
+}
+
+async function snapshotFor(cfg: AppConfig, id: string, refresh: boolean, viewBase?: string): Promise<RepoSnapshot> {
   const repo = repoById(cfg, id);
-  if (!refresh && snapshots.has(id)) return snapshots.get(id)!;
-  const snap = await analyzeRepo(repo, cfg.staleDays, cacheFor(id));
-  snapshots.set(id, snap);
+  if (viewBase) assertBranchName(viewBase);
+  const key = viewBase ? `${id}@${viewBase}` : id;
+  if (!refresh && snapshots.has(key)) return snapshots.get(key)!;
+  const snap = await analyzeRepo(repo, cfg.staleDays, cacheFor(id), viewBase);
+  snapshots.set(key, snap);
   return snap;
 }
 
@@ -110,7 +116,9 @@ route("GET", "/api/repos", async ({ cfg }) =>
   cfg.repos.map<RepoSummary>((r) => ({ id: r.id, name: r.name, path: r.path, exists: fs.existsSync(path.join(r.path, ".git")) }))
 );
 
-route("GET", "/api/repos/:id/snapshot", async ({ cfg, params, url }) => snapshotFor(cfg, params.id, url.searchParams.get("refresh") === "1"));
+route("GET", "/api/repos/:id/snapshot", async ({ cfg, params, url }) =>
+  snapshotFor(cfg, params.id, url.searchParams.get("refresh") === "1", url.searchParams.get("base") || undefined)
+);
 
 route("GET", "/api/repos/:id/commits", async ({ cfg, params, url }) => {
   const repo = repoById(cfg, params.id);
@@ -130,7 +138,7 @@ route("GET", "/api/repos/:id/commits", async ({ cfg, params, url }) => {
 route("POST", "/api/repos/:id/fetch", async ({ cfg, params }) => {
   const repo = repoById(cfg, params.id);
   const res = await fetchRepo(repo, audit);
-  snapshots.delete(params.id);
+  forgetSnapshots(params.id);
   return res;
 });
 
@@ -139,7 +147,7 @@ route("POST", "/api/repos/:id/actions/merge", async ({ cfg, params, req }) => {
   const body = await readJson<MergeRequest>(req);
   const snap = await snapshotFor(cfg, params.id, false);
   const res = await mergeBranch(repo, snap, body, audit);
-  if (!res.dryRun) snapshots.delete(params.id);
+  if (!res.dryRun) forgetSnapshots(params.id);
   return res;
 });
 
@@ -148,7 +156,7 @@ route("POST", "/api/repos/:id/actions/delete", async ({ cfg, params, req }) => {
   const body = await readJson<DeleteRequest>(req);
   const snap = await snapshotFor(cfg, params.id, false);
   const res = await deleteBranch(repo, snap, body, audit);
-  if (!res.dryRun) snapshots.delete(params.id);
+  if (!res.dryRun) forgetSnapshots(params.id);
   return res;
 });
 
@@ -157,7 +165,7 @@ route("POST", "/api/repos/:id/actions/branch", async ({ cfg, params, req }) => {
   const body = await readJson<CreateBranchRequest>(req);
   const snap = await snapshotFor(cfg, params.id, false);
   const res = await createBranch(repo, snap, body, audit);
-  if (!res.dryRun) snapshots.delete(params.id);
+  if (!res.dryRun) forgetSnapshots(params.id);
   return res;
 });
 
@@ -194,8 +202,8 @@ route("POST", "/api/config/repos", async ({ cfg, req }) => {
     id,
     name,
     path: dir,
-    baseBranches: body.baseBranches?.length ? body.baseBranches : ["develop", "main", "master"],
-    protectedPatterns: body.protectedPatterns ?? ["develop", "master", "main", "release/*", "hotfix/*"]
+    baseBranches: body.baseBranches?.length ? body.baseBranches : ["develop", "devel", "master", "main"],
+    protectedPatterns: body.protectedPatterns ?? ["develop", "devel", "master", "main", "release/*", "hotfix/*"]
   };
   saveConfigRepos([...cfg.repos, repo]);
   return repo;
@@ -204,7 +212,7 @@ route("POST", "/api/config/repos", async ({ cfg, req }) => {
 route("DELETE", "/api/config/repos/:id", async ({ cfg, params }) => {
   const repo = repoById(cfg, params.id);
   saveConfigRepos(cfg.repos.filter((r) => r.id !== repo.id));
-  snapshots.delete(repo.id);
+  forgetSnapshots(repo.id);
   return { ok: true };
 });
 

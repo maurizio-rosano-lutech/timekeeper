@@ -42,8 +42,8 @@ Variabili d'ambiente: `PORT` (default 4747), `TIMEKEEPER_CONFIG` (percorso del f
       "id": "my-app",
       "name": "my_app",
       "path": "/percorso/assoluto/del/clone",
-      "baseBranches": ["develop", "master", "main"],
-      "protectedPatterns": ["develop", "master", "main", "release/*", "hotfix/*"]
+      "baseBranches": ["develop", "devel", "master", "main"],
+      "protectedPatterns": ["develop", "devel", "master", "main", "release/*", "hotfix/*"]
     }
   ]
 }
@@ -100,8 +100,14 @@ ondeggia al centro, **vene** che si staccano e si allontanano, due **redline** r
 - Le varianti nate da un altro branch (stesso punto di fork dalla base e storia condivisa) crescono dalla
   vena del genitore, come nel monitor; il tooltip dice da chi e quando.
 - Colori: ambra = attiva, rosso = nexus event, oliva = orfana, oro = release, menta = riconvergita.
-- **Selettore "Sacred"** nell'header: scegli quale base (develop o master) usare come linea sacra; fork,
-  merge e divergenza vengono ricalcolati rispetto a quella base.
+- **Selettore "Linea"** nell'header: scegli quale branch mettere al centro del monitor. Le *basi sacre*
+  (develop/devel, master) ricalcolano fork, merge e divergenza rispetto a quella base. Qualsiasi altra
+  variante può essere messa in vista come *variant line* (ambra tratteggiata): il monitor mostra solo ciò che
+  è nato dai suoi commit o è confluito in lei dopo la sua nascita, così si vede subito se un branch ha
+  generato figli o ha assorbito altri branch. I branch che condividono solo la storia del tronco, e quelli
+  tagliati dal tronco dopo che la variante vi è confluita, non vengono mostrati. Sacri e non eliminabili
+  restano solo i branch configurati (basi e `protectedPatterns`, es. `release/*`): mettere una variante in
+  vista non la protegge.
 - Le etichette che si sovrapporrebbero restano nascoste finché non passi il mouse o selezioni il ramo.
 
 ## La timeline (dettagli)
@@ -119,6 +125,12 @@ La grafica è ispirata alla Time Variance Authority di *Loki*: palette ambra/cre
 tratteggi che scorrono lungo la sacred timeline, scanline CRT e vignetta, linguette "FILE" per i repository,
 contatori a LED, timbri di gomma al posto dei badge, schede d'analista e moduli d'ordine su carta.
 Tutta la grafica (emblema, clessidra, orologio) è SVG originale: nessun asset protetto da copyright.
+
+**Minute**, la mascotte-orologio nell'header (`web/src/mascot.ts`), è un personaggio originale in stile
+*rubber hose*: segna l'ora reale con lancette che scattano, rimbalza, sbatte le palpebre, segue il cursore con
+lo sguardo, saluta al passaggio del mouse e parla in un fumetto ripetendo le notifiche dell'ufficio. Reagisce
+alle azioni: salta a ogni pruning, esulta a un merge riuscito, barcolla sugli errori. Un click la fa
+rispondere. Con `prefers-reduced-motion` resta ferma.
 
 - Palette (variabili CSS in `web/styles.css`): `#ff9a1f` ambra, `#ffb547` ambra chiaro, `#ffe9c7` crema,
   `#efe0bf` carta, `#d4bc94` tan, `#94845c` oliva istituzionale, `#4f2d1c` marrone, `#0d0703` / `#1a0d05` fondo,
@@ -158,7 +170,7 @@ conferma esplicita li esegue.
 | Metodo e percorso | Descrizione |
 | --- | --- |
 | `GET /api/repos` | repository configurati |
-| `GET /api/repos/:id/snapshot?refresh=1` | analisi completa (cache in memoria senza `refresh`) |
+| `GET /api/repos/:id/snapshot?refresh=1&base=<branch>` | analisi completa (cache in memoria senza `refresh`); con `base` calcola le relazioni anche verso quel branch e segna quali varianti gli sono legate |
 | `GET /api/repos/:id/commits?branch=` | commit propri del branch |
 | `POST /api/repos/:id/fetch` | fetch --prune |
 | `POST /api/repos/:id/actions/merge` | `{ branch, into, push, dryRun }` |

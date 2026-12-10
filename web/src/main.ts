@@ -1,6 +1,7 @@
 import type { ActionResult, BranchInfo, CommitInfo, DeleteRequest, RepoSnapshot, RepoSummary, SuggestedAction } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { ACTION_LABEL, STATUS_LABEL, esc, fmtAge, fmtDate, presence, shortName } from "./format.ts";
+import { initMascot, mood, say } from "./mascot.ts";
 import { markPruning, renderTimeline } from "./timeline.ts";
 
 type Filter = "all" | SuggestedAction | "merged";
@@ -35,7 +36,7 @@ const state: State = {
 };
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-const headerEl = $("header");
+const headerEl = $("header-dyn");
 const listEl = $("list");
 const timelineEl = $("timeline");
 const drawerEl = $("drawer");
@@ -50,6 +51,8 @@ function toast(msg: string, kind: "ok" | "err" = "ok"): void {
   t.textContent = msg;
   toastsEl.appendChild(t);
   setTimeout(() => t.remove(), kind === "err" ? 9000 : 5000);
+  if (kind === "err") mood("dizzy", 1600);
+  say(msg, kind === "err" ? 6000 : 3600);
 }
 
 function matchesFilter(b: BranchInfo): boolean {
@@ -83,11 +86,6 @@ function canPrune(b: BranchInfo): boolean {
 function renderHeader(): void {
   const s = state.snap;
   headerEl.innerHTML = `
-    <div class="brand">
-      <svg class="emblem" aria-hidden="true"><use href="#tva-emblem"/></svg>
-      <div class="text"><span class="title">TIMEKEEPER</span><span class="sub">Time Variance Authority · Branch Office</span><span class="motto">For all time. Always.</span></div>
-      <svg class="mascot" id="clock" viewBox="0 0 120 140" aria-hidden="true" title="Minute mascot"><use href="#tva-mascot"/><line class="hand h" x1="60" y1="62" x2="60" y2="44"/><line class="hand m" x1="60" y1="62" x2="60" y2="38"/><line class="hand s" x1="60" y1="67" x2="60" y2="36"/><circle cx="60" cy="62" r="2.2" fill="#3a1a05"/></svg>
-    </div>
     <div class="tabs">${state.repos
       .map((r) => `<div class="tab ${r.id === state.repoId ? "active" : ""}" data-repo="${esc(r.id)}" title="${esc(r.path)}">${esc(r.name)}${r.exists ? "" : " ⚠"}</div>`)
       .join("")}</div>
@@ -96,6 +94,7 @@ function renderHeader(): void {
       s
         ? `<div class="stats">
             <span class="chip"><span class="dot base"></span>${esc(s.primaryBase)}${s.bases.length > 1 ? ` <span class="meta">+ ${esc(s.bases.slice(1).join(", "))}</span>` : ""}</span>
+            ${s.viewBase && currentBase() === s.viewBase ? `<span class="chip view" title="Linea in vista: non è una base sacra"><span class="dot active"></span>vista <b>${esc(shortName(s.viewBase))}</b></span>` : ""}
             <span class="chip" title="Varianti attive"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
             <span class="chip" title="Già riconvergite nella sacred timeline"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
             <span class="chip" title="Nexus event: inattive e non confluite"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
@@ -107,10 +106,14 @@ function renderHeader(): void {
     }
     <div class="controls">
       ${
-        s && s.bases.length > 1
-          ? `<label class="meta" style="display:inline-flex;align-items:center;gap:6px">Sacred <select id="base" title="Quale timeline di base usare come linea sacra">${s.bases
-              .map((b) => `<option value="${esc(b)}" ${(state.base ?? s.primaryBase) === b ? "selected" : ""}>${esc(b)}</option>`)
-              .join("")}</select></label>`
+        s
+          ? `<label class="meta" style="display:inline-flex;align-items:center;gap:6px">Linea <select id="base" title="Quale branch usare come linea centrale: le basi sacre, o qualsiasi variante per vedere cosa è nato da lei o confluito in lei">
+              <optgroup label="Sacred">${s.bases.map((b) => `<option value="${esc(b)}" ${currentBase() === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</optgroup>
+              <optgroup label="Varianti">${s.branches
+                .filter((b) => !b.isBase)
+                .map((b) => `<option value="${esc(b.name)}" ${currentBase() === b.name ? "selected" : ""}>${esc(b.name)}</option>`)
+                .join("")}</optgroup>
+            </select></label>`
           : ""
       }
       <select id="range" title="Intervallo temporale">
@@ -132,28 +135,15 @@ function renderHeader(): void {
   });
   document.getElementById("base")?.addEventListener("change", (e) => {
     state.base = (e.target as HTMLSelectElement).value;
-    renderTimelineView();
+    // Sacred bases are already in the snapshot; any other line needs its relations computed server-side.
+    if (state.snap?.bases.includes(state.base)) renderAll();
+    else void loadSnapshot(false);
   });
   $("btn-fetch").addEventListener("click", () => void doFetch());
   $("btn-reload").addEventListener("click", () => void loadSnapshot(true));
   $("btn-audit").addEventListener("click", () => void showAudit());
   $("btn-repos").addEventListener("click", () => void showRepos());
-  tickClock();
 }
-
-function tickClock(): void {
-  const clock = document.getElementById("clock");
-  if (!clock) return;
-  const now = new Date();
-  const sec = now.getSeconds() + now.getMilliseconds() / 1000;
-  const min = now.getMinutes() + sec / 60;
-  const hour = (now.getHours() % 12) + min / 60;
-  const set = (cls: string, deg: number): void => clock.querySelector<SVGLineElement>(`.hand.${cls}`)?.setAttribute("transform", `rotate(${deg} 60 62)`);
-  set("h", hour * 30);
-  set("m", min * 6);
-  set("s", Math.floor(sec) * 6);
-}
-setInterval(tickClock, 1000);
 
 function renderList(): void {
   const s = state.snap;
@@ -255,6 +245,14 @@ function renderList(): void {
   $("btn-prune-selected").addEventListener("click", () => void bulkPrune());
 }
 
+/** The line currently drawn at the centre of the monitor: a sacred base or the view base the snapshot was computed for. */
+function currentBase(): string {
+  const s = state.snap;
+  if (!s) return state.base ?? "";
+  if (state.base && (s.bases.includes(state.base) || s.viewBase === state.base)) return state.base;
+  return s.primaryBase;
+}
+
 function renderTimelineView(): void {
   if (!state.snap) {
     timelineEl.innerHTML = "";
@@ -262,7 +260,7 @@ function renderTimelineView(): void {
   }
   const { from, to } = rangeDates();
   const visible = new Set(state.snap.branches.filter(matchesFilter).map((b) => b.name));
-  const base = state.base && state.snap.bases.includes(state.base) ? state.base : state.snap.primaryBase;
+  const base = currentBase();
   const { scrollLeft, scrollTop } = timelineEl;
   renderTimeline(timelineEl, state.snap, { from, to, base, selected: state.selected, visible, onSelect: (n) => void select(n) });
   timelineEl.scrollLeft = scrollLeft;
@@ -312,11 +310,13 @@ function renderDrawer(): void {
       <h3>Rapporto con le timeline di base</h3>
       <div class="rel">
         ${b.relations
-          .map(
-            (r) => `<span class="base">${esc(r.base)}</span>
-            <span class="${r.merged ? "ok" : "no"}">${r.merged ? "✓ confluito " + esc(fmtDate(r.mergeDate)) : "non confluito"}</span>
-            <span class="meta">+${r.ahead} / −${r.behind}</span>`
-          )
+          .map((r) => {
+            const isView = r.base === s.viewBase;
+            const relText = !isView ? "" : r.related === false ? " · storia solo condivisa" : r.merged ? "" : " · nata da questa linea";
+            return `<span class="base" title="${isView ? "Linea in vista (non sacra)" : "Base sacra"}">${esc(isView ? shortName(r.base) : r.base)}${isView ? ' <small class="meta">vista</small>' : ""}</span>
+            <span class="${r.merged ? "ok" : "no"}">${r.merged ? "✓ confluito " + esc(fmtDate(r.mergeDate)) : "non confluito"}${esc(relText)}</span>
+            <span class="meta">+${r.ahead} / −${r.behind}</span>`;
+          })
           .join("")}
       </div>
     </section>
@@ -485,6 +485,7 @@ async function runMerge(branch: string, into: string, push: boolean): Promise<vo
       const res = await api.merge(state.repoId!, { branch, into, push, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
       openModal({ title: dry.plan.title, html: planHtml(dry) + resultHtml(res) });
       toast(res.ok ? `${branch} riconvergito nella timeline ${into}` : `Merge respinto: ${res.error}`, res.ok ? "ok" : "err");
+      if (res.ok) mood("happy", 1800);
       await loadSnapshot(true);
     }
   });
@@ -514,6 +515,7 @@ async function runDelete(branch: string, scope: DeleteRequest["scope"], force: b
       if (res.ok) {
         // Clear the form first so the reset charge on the monitor is visible, then file the record.
         closeModal();
+        mood("shock", 2400);
         state.checked.delete(branch);
         if (state.selected === branch) state.selected = null;
         await markPruning(timelineEl, branch);
@@ -553,6 +555,7 @@ async function bulkPrune(): Promise<void> {
       state.selected = null;
       if (pruned.length > 0) {
         closeModal();
+        mood("shock", 2400);
         // Charges go off one after the other, 220 ms apart.
         await Promise.all(pruned.map((n, i) => new Promise<void>((r) => setTimeout(() => void markPruning(timelineEl, n).then(r), i * 220))));
       }
@@ -739,9 +742,14 @@ async function select(name: string | null): Promise<void> {
 
 async function loadSnapshot(refresh: boolean): Promise<void> {
   if (!state.repoId) return;
-  setLoading(true);
+  setLoading(true, state.base && !state.snap?.bases.includes(state.base) ? `Linea ${shortName(state.base)}` : "Please hold");
   try {
-    state.snap = await api.snapshot(state.repoId, refresh);
+    const viewBase = state.base && !state.snap?.bases.includes(state.base) ? state.base : undefined;
+    state.snap = await api.snapshot(state.repoId, refresh, viewBase);
+    if (viewBase && state.snap.viewBase !== viewBase) {
+      toast(`La linea ${viewBase} non esiste più: torno a ${state.snap.primaryBase}`, "err");
+      state.base = null;
+    }
     if (state.selected && !state.snap.branches.some((b) => b.name === state.selected)) state.selected = null;
     for (const n of [...state.checked]) if (!state.snap.branches.some((b) => b.name === n)) state.checked.delete(n);
   } catch (e) {
@@ -756,6 +764,7 @@ async function selectRepo(id: string): Promise<void> {
   state.repoId = id;
   localStorage.setItem("tk.repo", id);
   state.selected = null;
+  state.base = null;
   state.checked.clear();
   state.snap = null;
   renderAll();
@@ -763,6 +772,7 @@ async function selectRepo(id: string): Promise<void> {
 }
 
 async function boot(): Promise<void> {
+  initMascot();
   try {
     state.repos = await api.repos();
   } catch (e) {
