@@ -178,6 +178,8 @@ function renderList(): void {
     ["merged", "Riconvergite"]
   ];
   const prunable = rows.filter((b) => b.suggestion.action === "delete" && canPrune(b));
+  // Rebuilding the markup resets the scroll of the registry: keep the position across renders.
+  const prevScroll = listEl.querySelector<HTMLElement>(".rows")?.scrollTop ?? 0;
   listEl.innerHTML = `
     <div class="toolbar">
       <span class="eyebrow">Variant registry · ${esc(s.repo.name)}</span>
@@ -209,6 +211,12 @@ function renderList(): void {
       <button id="btn-check-all" ${prunable.length ? "" : "disabled"}>Seleziona (${prunable.length})</button>
       <button id="btn-prune-selected" class="danger" ${state.checked.size ? "" : "disabled"}>Prune (${state.checked.size})</button>
     </div>`;
+  const rowsEl = listEl.querySelector<HTMLElement>(".rows");
+  if (rowsEl) {
+    rowsEl.scrollTop = prevScroll;
+    // A branch picked on the monitor may sit outside the visible part of the registry.
+    rowsEl.querySelector(".row.selected")?.scrollIntoView({ block: "nearest" });
+  }
   const search = $("search") as HTMLInputElement;
   search.addEventListener("input", () => {
     state.search = search.value;
@@ -255,7 +263,10 @@ function renderTimelineView(): void {
   const { from, to } = rangeDates();
   const visible = new Set(state.snap.branches.filter(matchesFilter).map((b) => b.name));
   const base = state.base && state.snap.bases.includes(state.base) ? state.base : state.snap.primaryBase;
+  const { scrollLeft, scrollTop } = timelineEl;
   renderTimeline(timelineEl, state.snap, { from, to, base, selected: state.selected, visible, onSelect: (n) => void select(n) });
+  timelineEl.scrollLeft = scrollLeft;
+  timelineEl.scrollTop = scrollTop;
   const sel = timelineEl.querySelector(".branch.selected");
   sel?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -499,14 +510,15 @@ async function runDelete(branch: string, scope: DeleteRequest["scope"], force: b
     confirmClass: "danger",
     onConfirm: async () => {
       const res = await api.delete(state.repoId!, { branch, scope, force, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
-      openModal({ title: dry.plan.title, html: planHtml(dry) + resultHtml(res) });
       toast(res.ok ? `Variante ${branch} potata dalla timeline` : `Pruning respinto: ${res.error}`, res.ok ? "ok" : "err");
       if (res.ok) {
-        markPruning(timelineEl, branch);
+        // Clear the form first so the reset charge on the monitor is visible, then file the record.
+        closeModal();
         state.checked.delete(branch);
-        await new Promise((r) => setTimeout(r, 900));
         if (state.selected === branch) state.selected = null;
+        await markPruning(timelineEl, branch);
       }
+      openModal({ title: dry.plan.title, stampText: res.ok ? "Pruned" : undefined, html: planHtml(dry) + resultHtml(res) });
       await loadSnapshot(true);
     }
   });
@@ -529,17 +541,22 @@ async function bulkPrune(): Promise<void> {
     confirmClass: "danger",
     onConfirm: async () => {
       const results: string[] = [];
+      const pruned: string[] = [];
       for (const n of good) {
         const res = await api.delete(state.repoId!, { branch: n, scope: "both", dryRun: false }).catch((e) => ({ ok: false, error: String(e), output: [] } as unknown as ActionResult));
         results.push(`${res.ok ? "✓" : "✗"} ${n}${res.ok ? "" : " — " + res.error}`);
         if (res.ok) {
-          markPruning(timelineEl, n);
+          pruned.push(n);
           state.checked.delete(n);
         }
       }
-      await new Promise((r) => setTimeout(r, 900));
-      openModal({ title: "Pruning completato", stampText: "Pruned", html: `<pre>${esc(results.join("\n"))}</pre>` });
       state.selected = null;
+      if (pruned.length > 0) {
+        closeModal();
+        // Charges go off one after the other, 220 ms apart.
+        await Promise.all(pruned.map((n, i) => new Promise<void>((r) => setTimeout(() => void markPruning(timelineEl, n).then(r), i * 220))));
+      }
+      openModal({ title: "Pruning completato", stampText: "Pruned", html: `<pre>${esc(results.join("\n"))}</pre>` });
       await loadSnapshot(true);
     }
   });

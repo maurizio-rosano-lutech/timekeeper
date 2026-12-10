@@ -247,7 +247,7 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
   const draw = (n: Node): void => {
     const b = n.b;
     const rel = relOf(b)!;
-    const g = el("g", { class: `branch ${b.status}${opts.selected === b.name ? " selected" : ""}`, "data-name": b.name, "data-sx": n.start.x.toFixed(1), "data-sy": n.start.y.toFixed(1) });
+    const g = el("g", { class: `branch ${b.status}${opts.selected === b.name ? " selected" : ""}`, "data-name": b.name, "data-sx": n.start.x.toFixed(1), "data-sy": n.start.y.toFixed(1), "data-ex": n.end.x.toFixed(1), "data-ey": n.end.y.toFixed(1) });
     const widthFn = n.open ? (t: number): number => 2.8 - 1.7 * t : (t: number): number => 2.1 - 0.9 * Math.sin(Math.PI * t);
     g.appendChild(el("path", { class: "vein", d: ribbon(n.pts, widthFn) }));
     g.appendChild(el("path", { class: "center", d: polyline(n.pts) }));
@@ -331,12 +331,91 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
   container.appendChild(screen);
 }
 
-export function markPruning(container: HTMLElement, name: string): void {
+/** Duration of the pruning effect; callers wait this long before re-rendering. */
+export const PRUNE_MS = 2400;
+
+/**
+ * "Reset charge" effect, TVA-style: flash on the screen, charge rings at the tip,
+ * then the vein burns from the tip back to the fork while an ember eats it,
+ * and a PRUNED stamp slams next to the tip. Resolves when the effect is over.
+ */
+export function markPruning(container: HTMLElement, name: string): Promise<void> {
   const g = container.querySelector<SVGGElement>(`.branch[data-name="${CSS.escape(name)}"]`);
-  if (!g) return;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!g) return Promise.resolve();
+  g.classList.remove("selected");
   g.classList.add("pruning");
-  const ring = el("circle", { class: "reset-charge", cx: g.dataset.sx ?? 0, cy: g.dataset.sy ?? 0, r: 2 });
-  ring.appendChild(el("animate", { attributeName: "r", from: 2, to: 46, dur: "0.9s", fill: "freeze" }));
-  ring.appendChild(el("animate", { attributeName: "opacity", from: 1, to: 0, dur: "0.9s", fill: "freeze" }));
-  g.appendChild(ring);
+  if (reduced) return new Promise((r) => setTimeout(r, 200));
+
+  const svg = g.ownerSVGElement!;
+  svg.appendChild(g); // bring on top of every other vein
+  g.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  const width = Number(svg.getAttribute("width")) || 1000;
+  const ex = Number(g.dataset.ex ?? g.dataset.sx ?? 0);
+  const ey = Number(g.dataset.ey ?? g.dataset.sy ?? 0);
+  const d = g.querySelector<SVGPathElement>(".center")?.getAttribute("d") ?? "";
+  const timers: number[] = [];
+  const later = (ms: number, fn: () => void): void => { timers.push(window.setTimeout(fn, ms)); };
+
+  // Full-screen flash (CSS animation, starts on insertion).
+  svg.appendChild(el("rect", { class: "prune-flash", x: 0, y: 0, width: "100%", height: "100%" }));
+
+  // Ticker goes into alarm mode.
+  const ticker = container.querySelector<HTMLElement>(".screen-ticker span");
+  if (ticker) {
+    ticker.textContent = `⚠ RESET CHARGE · PRUNING ${name.toUpperCase()}`;
+    ticker.classList.add("alarm");
+  }
+
+  const fx = el("g", { class: "prune-fx" });
+  g.appendChild(fx);
+
+  // Charge rings expanding from the tip (SMIL started explicitly, so the timing is ours).
+  const rings: [number, number, number][] = [[0, 56, 2.6], [180, 86, 1.6], [360, 120, 1]];
+  for (const [delay, r, w] of rings) {
+    const ring = el("circle", { class: "reset-charge", cx: ex, cy: ey, r: 3, "stroke-width": w });
+    const ar = el("animate", { attributeName: "r", from: 3, to: r, dur: "1s", begin: "indefinite", fill: "freeze", calcMode: "spline", keySplines: "0.2 0.7 0.3 1" });
+    const ao = el("animate", { attributeName: "opacity", from: 1, to: 0, dur: "1s", begin: "indefinite", fill: "freeze" });
+    ring.appendChild(ar);
+    ring.appendChild(ao);
+    fx.appendChild(ring);
+    later(delay, () => { ar.beginElement(); ao.beginElement(); });
+  }
+
+  // Crosshair locking on the tip.
+  const cross = el("g", { class: "prune-cross", transform: `translate(${ex} ${ey})` });
+  for (const [x1, y1, x2, y2] of [[-14, 0, -6, 0], [6, 0, 14, 0], [0, -14, 0, -6], [0, 6, 0, 14]]) cross.appendChild(el("line", { x1, y1, x2, y2 }));
+  cross.appendChild(el("circle", { r: 9 }));
+  fx.appendChild(cross);
+
+  // The burn: a bright stroke over the vein, erased from the tip toward the fork, with an ember riding it.
+  if (d) {
+    const burn = el("path", { class: "prune-burn", d, pathLength: 1 });
+    const ab = el("animate", { attributeName: "stroke-dashoffset", from: 0, to: -1, dur: "1.35s", begin: "indefinite", fill: "freeze", calcMode: "spline", keySplines: "0.45 0 0.55 1" });
+    burn.appendChild(ab);
+    fx.appendChild(burn);
+    const ember = el("circle", { class: "prune-ember", r: 4.5 });
+    const am = el("animateMotion", { path: d, dur: "1.35s", begin: "indefinite", fill: "freeze", keyPoints: "1;0", keyTimes: "0;1", calcMode: "linear" });
+    ember.appendChild(am);
+    fx.appendChild(ember);
+    later(520, () => {
+      g.classList.add("burning");
+      ember.classList.add("lit");
+      ab.beginElement();
+      am.beginElement();
+    });
+  }
+
+  // PRUNED stamp slammed next to the tip.
+  const sx = Math.max(60, Math.min(width - 60, ex));
+  const sy = ey < 110 ? ey + 34 : ey - 30;
+  const stampPos = el("g", { transform: `translate(${sx} ${sy}) rotate(-8)` });
+  const stamp = el("g", { class: "prune-stamp" });
+  stamp.appendChild(el("rect", { x: -40, y: -12, width: 80, height: 24, rx: 2 }));
+  stamp.appendChild(el("rect", { x: -36, y: -8, width: 72, height: 16, rx: 1 }));
+  stamp.appendChild(el("text", { x: 0, y: 4.5, "text-anchor": "middle" }, "PRUNED"));
+  stampPos.appendChild(stamp);
+  fx.appendChild(stampPos);
+
+  return new Promise((resolve) => later(PRUNE_MS, () => { timers.forEach(clearTimeout); resolve(); }));
 }
