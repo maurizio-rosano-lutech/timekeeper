@@ -253,14 +253,47 @@ function currentBase(): string {
   return s.primaryBase;
 }
 
+/**
+ * Time window of the monitor: the selected range is the upper bound, but the window shrinks to the variants
+ * actually in view (filters, search, view line), so a handful of recent branches fills the screen instead of
+ * being squeezed against NOW.
+ */
+function fitRange(base: string, visible: Set<string>): { from: Date; to: Date } {
+  const { from, to } = rangeDates();
+  const s = state.snap;
+  if (!s) return { from, to };
+  const t0 = from.getTime();
+  const t1 = to.getTime();
+  const startOf = (b: BranchInfo): number | undefined => {
+    if (b.name === base) return undefined;
+    const r = b.relations.find((x) => x.base === base);
+    if (!r || (!s.bases.includes(base) && r.related === false)) return undefined;
+    const start = new Date(r.forkDate).getTime();
+    const end = new Date(r.mergeDate ?? b.tip.date).getTime();
+    if (end < t0 || start > t1) return undefined; // outside the selected range anyway
+    return Math.max(start, t0);
+  };
+  let minStart = Infinity;
+  // A selected variant takes the whole monitor: the window closes in on its life.
+  const sel = state.selected ? s.branches.find((b) => b.name === state.selected) : undefined;
+  const selStart = sel && visible.has(sel.name) ? startOf(sel) : undefined;
+  if (selStart !== undefined) minStart = selStart;
+  else for (const b of s.branches) if (visible.has(b.name)) minStart = Math.min(minStart, startOf(b) ?? Infinity);
+  if (!isFinite(minStart)) return { from, to };
+  const DAY = 86_400_000;
+  const span = Math.max(t1 - minStart, 21 * DAY); // never zoom closer than three weeks
+  const padded = Math.max(t0, t1 - span - Math.max(span * 0.08, 3 * DAY));
+  return { from: new Date(padded), to };
+}
+
 function renderTimelineView(): void {
   if (!state.snap) {
     timelineEl.innerHTML = "";
     return;
   }
-  const { from, to } = rangeDates();
   const visible = new Set(state.snap.branches.filter(matchesFilter).map((b) => b.name));
   const base = currentBase();
+  const { from, to } = fitRange(base, visible);
   const { scrollLeft, scrollTop } = timelineEl;
   renderTimeline(timelineEl, state.snap, { from, to, base, selected: state.selected, visible, onSelect: (n) => void select(n) });
   timelineEl.scrollLeft = scrollLeft;

@@ -198,14 +198,22 @@ export function renderTimeline(container: HTMLElement, snap: RepoSnapshot, opts:
   // Temporal coordinates (months).
   const axis = el("g", { class: "axis" });
   axis.appendChild(el("text", { class: "caption", x: PAD_L, y: 44 }, "TEMPORAL COORDINATES"));
-  const cursor = new Date(opts.from.getFullYear(), opts.from.getMonth(), 1);
+  // Tick unit follows the window: months for long spans, weeks or days when the view is zoomed in.
+  const spanDays = (t1 - t0) / 86_400_000;
+  const unit: "month" | "week" | "day" = spanDays > 150 ? "month" : spanDays > 42 ? "week" : "day";
+  const dayStep = spanDays > 21 ? 2 : 1;
+  const cursor = unit === "month" ? new Date(opts.from.getFullYear(), opts.from.getMonth(), 1) : new Date(opts.from.getFullYear(), opts.from.getMonth(), opts.from.getDate());
+  if (unit === "week") cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7)); // back to Monday
+  const label = (d: Date): string =>
+    unit === "month" ? d.toLocaleDateString("it-IT", { month: "short", year: "2-digit" }) : d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
   while (cursor.getTime() <= t1) {
     if (cursor.getTime() >= t0) {
       const cx = x(cursor);
       axis.appendChild(el("line", { x1: cx, x2: cx, y1: PAD_T - 16, y2: height - PAD_B + 6 }));
-      axis.appendChild(el("text", { x: cx + 4, y: PAD_T - 22 }, cursor.toLocaleDateString("it-IT", { month: "short", year: "2-digit" })));
+      axis.appendChild(el("text", { x: cx + 4, y: PAD_T - 22 }, label(cursor)));
     }
-    cursor.setMonth(cursor.getMonth() + 1);
+    if (unit === "month") cursor.setMonth(cursor.getMonth() + 1);
+    else cursor.setDate(cursor.getDate() + (unit === "week" ? 7 : dayStep));
   }
   svg.appendChild(axis);
 
