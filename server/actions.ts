@@ -111,9 +111,13 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
   const fail = (error: string): ActionResult => ({ ok: false, dryRun: !!req.dryRun, plan, output: [], error });
 
   if (!src || !dst) return fail("Branch sorgente o destinazione sconosciuto. Ricarica l'analisi.");
-  if (!snap.bases.includes(into)) return fail(`${into} non è una timeline di base configurata.`);
+  if (name === into) return fail("Sorgente e destinazione coincidono.");
+  // Any branch can receive a merge; for the sacred bases the analysis already knows whether it is merged,
+  // for the others we ask git directly.
   const rel = src.relations.find((r) => r.base === into);
-  if (rel?.merged) return fail(`${name} è già confluito in ${into}.`);
+  const already = rel ? rel.merged : (await gitTry(cfg.path, ["merge-base", "--is-ancestor", src.tip.sha, dst.tip.sha])).ok;
+  if (already) return fail(`${name} è già confluito in ${into}.`);
+  if (!snap.bases.includes(into)) plan.warnings.push(`${into} non è una timeline di base: il merge resta su quella variante finché lei stessa non confluisce.`);
 
   const remote = snap.remote;
   const srcRef = src.remote && remote ? `${remote}/${name}` : name;

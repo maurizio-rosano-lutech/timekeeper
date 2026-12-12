@@ -153,7 +153,10 @@ conferma esplicita li esegue.
 - **Riconverge** (`merge --no-ff`): worktree temporaneo staccato sul tip remoto della base, merge del tip remoto
   del branch; in caso di conflitto il merge viene abortito e i file in conflitto elencati. Con "push" il
   risultato viene pubblicato su `origin/<base>`; la copia locale della base viene aggiornata solo in
-  fast-forward e solo se sicuro (altrimenti il pannello di esito dice cosa fare).
+  fast-forward e solo se sicuro (altrimenti il pannello di esito dice cosa fare). La destinazione può essere
+  una base sacra, una release o qualsiasi altra variante aperta (menu a gruppi nel pannello): per i bersagli
+  non sacri il controllo "già confluito" è fatto con `merge-base --is-ancestor` e il piano avverte che il
+  merge resta su quella variante finché lei stessa non confluisce.
 - **Pota**: `git branch -d` (o `-D` con "forza", richiesta per i branch non confluiti) e/o
   `git push origin --delete`. Il branch in checkout e quelli protetti non sono eliminabili.
 - **Pota selezionati**: dalla lista, seleziona i branch "da potare" e eliminali in blocco (locale + remoto).

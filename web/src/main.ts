@@ -313,6 +313,12 @@ function renderDrawer(): void {
   drawerEl.classList.remove("hidden");
   const p = b.primary;
   const mergeTargets = s.bases.filter((base) => base !== b.name && !b.relations.find((r) => r.base === base)?.merged);
+  const isRelease = (n: string): boolean => /^(release|hotfix)\//.test(n) || /^feature\/release_/.test(n);
+  const others = s.branches.filter((x) => !x.isBase && x.name !== b.name && x.status !== "merged" && x.status !== "gone").map((x) => x.name);
+  const releaseTargets = others.filter(isRelease);
+  const variantTargets = others.filter((n) => !isRelease(n));
+  const optgroup = (label: string, names: string[]): string => (names.length ? `<optgroup label="${label}">${names.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</optgroup>` : "");
+  const mergeOptions = optgroup("Sacred", mergeTargets) + optgroup("Release", releaseTargets) + optgroup("Varianti", variantTargets);
   const unmerged = !b.relations.some((r) => r.merged);
   drawerEl.innerHTML = `
     <div class="head"><div class="text"><span class="eyebrow">Variant file · ${esc(b.tip.sha.slice(0, 7))}</span><h2>${esc(b.name)}</h2></div><button class="close" id="drawer-close" title="Chiudi">×</button></div>
@@ -377,15 +383,16 @@ function renderDrawer(): void {
           : `
       <div class="group">
         <div class="title">Reconvergence · merge --no-ff</div>
+        ${mergeTargets.length ? "" : '<div class="note">Già confluito in tutte le timeline di base.</div>'}
         ${
-          mergeTargets.length
+          mergeOptions
             ? `<div class="line">
-                <label>in <select id="merge-into">${mergeTargets.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select></label>
+                <label>in <select id="merge-into" title="Basi sacre, release o qualsiasi altra variante aperta">${mergeOptions}</select></label>
                 <label><input type="checkbox" id="merge-push" /> push su ${esc(s.remote ?? "remoto")}</label>
                 <button class="primary" id="btn-merge">Merge</button>
               </div>
               <div class="note">Il merge avviene in un worktree temporaneo: la tua copia di lavoro non viene toccata.</div>`
-            : '<div class="note">Già confluito in tutte le timeline di base.</div>'
+            : ""
         }
       </div>
       <div class="group">
