@@ -119,6 +119,21 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
   if (already) return fail(`${name} è già confluito in ${into}.`);
   if (!snap.bases.includes(into)) plan.warnings.push(`${into} non è una timeline di base: il merge resta su quella variante finché lei stessa non confluisce.`);
 
+  // Optional prune of the source once it has reached the chosen sacred line.
+  const pruneSteps: string[][] = [];
+  if (req.deleteAfter) {
+    if (!snap.bases.includes(into)) return fail("L'eliminazione automatica è disponibile solo per il merge in una timeline di base.");
+    if (src.isBase || isProtected(cfg, name)) return fail(`${name} è un branch protetto: non può essere eliminato dopo il merge.`);
+    if (!req.push) return fail("L'eliminazione automatica richiede il push: senza push il merge esisterebbe solo in locale.");
+    if (src.local) {
+      if (name === snap.headBranch) plan.warnings.push(`${name} è in checkout: la copia locale non verrà eliminata.`);
+      else if (src.localVsRemote && src.localVsRemote.ahead > 0) plan.warnings.push(`La copia locale di ${name} ha commit non pushati: non verrà eliminata.`);
+      else pruneSteps.push(["branch", "-D", name]);
+    }
+    if (src.remote && snap.remote) pruneSteps.push(["push", snap.remote, "--delete", name]);
+    if (pruneSteps.length === 0) plan.warnings.push(`Nessuna copia di ${name} da eliminare dopo il merge.`);
+  }
+
   const remote = snap.remote;
   const srcRef = src.remote && remote ? `${remote}/${name}` : name;
   const dstRef = dst.remote && remote ? `${remote}/${into}` : into;
@@ -145,6 +160,7 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
       : `# ${into} non esiste in locale: nessun aggiornamento locale`
   );
   plan.commands.push("git worktree remove --force <tmp-worktree>");
+  if (pruneSteps.length) plan.commands.push(`# solo se merge e push riescono: pota ${name}`, ...pruneSteps.map(fmt));
   if (!req.push) plan.warnings.push("Senza push il merge resta solo nel repository locale: ricordati di pubblicarlo.");
 
   if (req.dryRun) {
@@ -190,13 +206,24 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
     await gitTry(cfg.path, ["worktree", "prune"]);
   }
 
+  // Prune only after a successful, pushed merge; a failure here does not undo the merge.
+  let pruned = false;
+  if (!error && pruneSteps.length) {
+    const pruneError = await runAll(cfg.path, pruneSteps, output);
+    if (pruneError) output.push(`Merge riuscito, ma eliminazione di ${name} fallita: ${pruneError}`);
+    else {
+      pruned = true;
+      output.push(`${name} potato dopo il merge.`);
+    }
+  }
+
   audit.append({
     ts: new Date().toISOString(),
     repo: cfg.id,
     action: "merge",
-    params: { branch: name, into, push: req.push },
+    params: { branch: name, into, push: req.push, deleteAfter: !!req.deleteAfter },
     ok: !error,
-    summary: error ?? `merged ${name} into ${into}${req.push ? " (pushed)" : ""}`
+    summary: error ?? `merged ${name} into ${into}${req.push ? " (pushed)" : ""}${pruned ? ", branch pruned" : ""}`
   });
   return { ok: !error, dryRun: false, plan, output, error };
 }

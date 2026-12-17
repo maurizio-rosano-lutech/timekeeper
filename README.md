@@ -157,6 +157,9 @@ conferma esplicita li esegue.
   una base sacra, una release o qualsiasi altra variante aperta (menu a gruppi nel pannello): per i bersagli
   non sacri il controllo "già confluito" è fatto con `merge-base --is-ancestor` e il piano avverte che il
   merge resta su quella variante finché lei stessa non confluisce.
+  Con **"elimina il branch dopo il merge"** (solo verso una timeline di base, richiede il push e non è
+  disponibile per i branch protetti) il branch sorgente viene potato in locale e sul remoto, ma solo dopo
+  che merge e push sono riusciti; la copia locale resta se è in checkout o ha commit non pushati.
 - **Pota**: `git branch -d` (o `-D` con "forza", richiesta per i branch non confluiti) e/o
   `git push origin --delete`. Il branch in checkout e quelli protetti non sono eliminabili.
 - **Pota selezionati**: dalla lista, seleziona i branch "da potare" e eliminali in blocco (locale + remoto).
