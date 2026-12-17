@@ -124,6 +124,8 @@ export interface MergeRequest {
   branch: string;
   into: string;
   push: boolean;
+  /** Prune the source branch (local + remote) once the merge into a sacred base has been pushed. */
+  deleteAfter?: boolean;
   dryRun?: boolean;
 }
 

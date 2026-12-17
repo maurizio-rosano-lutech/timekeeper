@@ -338,7 +338,11 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
 .actions .group .title { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--fg-dim); font-family: var(--font-display); }
 .actions label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); }
 .actions input[type="checkbox"], .actions input[type="radio"] { accent-color: var(--amber); margin: 0; }
-.actions .line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.actions .line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-width: 0; }
+/* Long branch names must not push the select out of the 410px drawer. */
+.actions .line label.grow { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; min-width: 0; }
+.actions .line label.grow select { flex: 1 1 auto; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions .line label.disabled { opacity: 0.45; }
 .note { font-size: 11px; color: var(--fg-mute); line-height: 1.45; }
 
 /* Modal: TVA action order form */

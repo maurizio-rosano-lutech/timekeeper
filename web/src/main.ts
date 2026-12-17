@@ -387,8 +387,15 @@ function renderDrawer(): void {
         ${
           mergeOptions
             ? `<div class="line">
-                <label>in <select id="merge-into" title="Basi sacre, release o qualsiasi altra variante aperta">${mergeOptions}</select></label>
+                <label class="grow">in <select id="merge-into" title="Basi sacre, release o qualsiasi altra variante aperta">${mergeOptions}</select></label>
+              </div>
+              <div class="line">
                 <label><input type="checkbox" id="merge-push" /> push su ${esc(s.remote ?? "remoto")}</label>
+                ${
+                  canPrune(b)
+                    ? `<label id="merge-prune-wrap" title="Dopo merge e push riusciti elimina il branch in locale e sul remoto. Solo per il merge in una timeline di base."><input type="checkbox" id="merge-prune" /> elimina il branch dopo il merge</label>`
+                    : ""
+                }
                 <button class="primary" id="btn-merge">Merge</button>
               </div>
               <div class="note">Il merge avviene in un worktree temporaneo: la tua copia di lavoro non viene toccata.</div>`
@@ -420,10 +427,29 @@ function renderDrawer(): void {
     }
     void runCreateBranch(b.name, name, ($("new-branch-push") as HTMLInputElement).checked, ($("new-branch-checkout") as HTMLInputElement).checked);
   });
+  // Auto-prune only makes sense towards a sacred line and needs the push (otherwise the merge would live only locally).
+  const intoSel = document.getElementById("merge-into") as HTMLSelectElement | null;
+  const pushBox = document.getElementById("merge-push") as HTMLInputElement | null;
+  const pruneBox = document.getElementById("merge-prune") as HTMLInputElement | null;
+  const syncPrune = (): void => {
+    if (!intoSel || !pruneBox) return;
+    const sacred = s.bases.includes(intoSel.value);
+    pruneBox.disabled = !sacred;
+    if (!sacred) pruneBox.checked = false;
+    document.getElementById("merge-prune-wrap")?.classList.toggle("disabled", !sacred);
+  };
+  intoSel?.addEventListener("change", syncPrune);
+  pruneBox?.addEventListener("change", () => {
+    if (pruneBox.checked && pushBox) pushBox.checked = true;
+  });
+  pushBox?.addEventListener("change", () => {
+    if (!pushBox.checked && pruneBox) pruneBox.checked = false;
+  });
+  syncPrune();
   document.getElementById("btn-merge")?.addEventListener("click", () => {
     const into = ($("merge-into") as HTMLSelectElement).value;
     const push = ($("merge-push") as HTMLInputElement).checked;
-    void runMerge(b.name, into, push);
+    void runMerge(b.name, into, push, !!pruneBox?.checked);
   });
   document.getElementById("btn-delete")?.addEventListener("click", () => {
     const scopeEl = drawerEl.querySelector<HTMLInputElement>('input[name="scope"]:checked');
@@ -504,11 +530,11 @@ function resultHtml(r: ActionResult): string {
 
 /* ------------------------------------------------------------------ actions */
 
-async function runMerge(branch: string, into: string, push: boolean): Promise<void> {
+async function runMerge(branch: string, into: string, push: boolean, deleteAfter = false): Promise<void> {
   if (!state.repoId) return;
   let dry: ActionResult;
   try {
-    dry = await api.merge(state.repoId, { branch, into, push, dryRun: true });
+    dry = await api.merge(state.repoId, { branch, into, push, deleteAfter, dryRun: true });
   } catch (e) {
     toast(String(e), "err");
     return;
@@ -520,12 +546,22 @@ async function runMerge(branch: string, into: string, push: boolean): Promise<vo
   openModal({
     title: dry.plan.title,
     html: planHtml(dry),
-    confirmLabel: push ? "Autorizza merge + push" : "Autorizza merge",
+    confirmLabel: deleteAfter ? "Autorizza merge + push + pruning" : push ? "Autorizza merge + push" : "Autorizza merge",
+    confirmClass: deleteAfter ? "danger" : undefined,
+    stamp: "merge",
+    stampText: deleteAfter ? "Merge + prune" : undefined,
     onConfirm: async () => {
-      const res = await api.merge(state.repoId!, { branch, into, push, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
-      openModal({ title: dry.plan.title, html: planHtml(dry) + resultHtml(res) });
-      toast(res.ok ? `${branch} riconvergito nella timeline ${into}` : `Merge respinto: ${res.error}`, res.ok ? "ok" : "err");
-      if (res.ok) mood("happy", 1800);
+      const res = await api.merge(state.repoId!, { branch, into, push, deleteAfter, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      const pruned = res.ok && res.output.some((l) => l.includes("potato dopo il merge"));
+      toast(res.ok ? `${branch} riconvergito nella timeline ${into}${pruned ? " e potato" : ""}` : `Merge respinto: ${res.error}`, res.ok ? "ok" : "err");
+      if (pruned) {
+        // Same reset-charge effect as a manual prune, on the monitor, before the record.
+        closeModal();
+        state.checked.delete(branch);
+        if (state.selected === branch) state.selected = null;
+        await markPruning(timelineEl, branch);
+      } else if (res.ok) mood("happy", 1800);
+      openModal({ title: dry.plan.title, stampText: pruned ? "Pruned" : undefined, html: planHtml(dry) + resultHtml(res) });
       await loadSnapshot(true);
     }
   });
