@@ -182,6 +182,11 @@ conferma esplicita li esegue.
   vecchi), commit propri e ritardo sulla base, e la scelta viene ricordata.
 - Scorciatoie: `/` cerca, `↑`/`↓` o `j`/`k` scorrono la lista e aprono il fascicolo, `Spazio` spunta il
   branch per la potatura multipla, `Invio` apre la riga a fuoco, `Esc` chiude modulo, ricerca o fascicolo.
+  `?` mostra la legenda.
+- I contatori dell'header (attive, riconvergite, nexus, orfane) filtrano la lista; un secondo clic toglie
+  il filtro. Il filtro **Miei** mostra i branch il cui ultimo autore è il `user.name` git del repository.
+- La vista corrente (repository, linea, filtro, ricerca, branch selezionato) è salvata nell'indirizzo della
+  pagina: un ricaricamento o un segnalibro riaprono la stessa vista.
 
 ## API (per integrazioni o script)
 

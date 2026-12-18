@@ -1,7 +1,7 @@
 # Timekeeper · Evoluzione UI/UX e funzionale
 
 Documento di analisi e proposta, prodotto sul branch `feat/ux-evolution`.
-Stato: **analisi completa, interventi P0 e P1 implementati e verificati** (vedi §8 e §11).
+Stato: **analisi completa, interventi P0, P1 e P2 implementati e verificati** (vedi §8 e §11).
 
 ---
 
@@ -149,9 +149,10 @@ Punteggi da 1 a 5: **V** valore per l'utente, **I** impatto sul prodotto, **F** 
 | U3 | Ricerca per autore | 4 | 3 | 4 | 5 | 5 | ALTO VALORE | **P1** | implementato |
 | U4 | Ordinamento lista | 4 | 3 | 4 | 5 | 4 | ALTO VALORE | **P1** | implementato |
 | F2 | Report Markdown | 4 | 3 | 3 | 5 | 4 | ALTO VALORE | **P1** | implementato |
-| P2-a | Stato nell'URL (repo, branch, linea, filtro) per non perdere il contesto al reload | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | da fare |
-| P2-b | Contatori dell'header cliccabili come filtri (nexus, orfane) | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | da fare |
-| P2-c | Filtro "i miei branch" basato sull'email git configurata | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | da fare |
+| P2-a | Stato nell'URL (repo, branch, linea, filtro, ricerca) per non perdere il contesto al reload | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | implementato |
+| P2-b | Contatori dell'header cliccabili come filtri (attive, riconvergite, nexus, orfane) | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | implementato |
+| P2-c | Filtro "Miei" basato sul nome git configurato nel repository | 3 | 2 | 3 | 5 | 4 | UTILE | P2 | implementato |
+| P2-d | Legenda delle scorciatoie (tasto "?" o pulsante nella lista) | 2 | 2 | 2 | 5 | 5 | UTILE | P2 | implementato |
 | P3-a | Command palette | 2 | 2 | 2 | 4 | 2 | OPZIONALE | P3 | — |
 | P3-b | Mascotte silenziabile | 2 | 1 | 2 | 5 | 5 | OPZIONALE | P3 | — |
 
@@ -225,7 +226,23 @@ guadagna solo campi opzionali.
 - Le scorciatoie non sono ancora elencate nell'interfaccia (solo nel README e nel segnaposto della
   ricerca). Se servisse, una legenda richiamabile con "?" è un'aggiunta P2 a basso costo.
 
-### Prossimi passi consigliati
+### Secondo giro: interventi P2
 
-P2 nell'ordine: stato nell'URL (P2-a), contatori cliccabili (P2-b), filtro "i miei branch" (P2-c),
-legenda scorciatoie. Nessuno è urgente.
+| Intervento | Verifica | Esito |
+|---|---|---|
+| P2-a Stato nell'URL | Indirizzo con linea di vista su una variante, filtro "In corso", ricerca e branch: al caricamento si riapre esattamente quella vista | ✅ |
+| P2-b Contatori cliccabili | "nexus" filtra la lista (6 righe), compare la pillola "Nexus 6 ✕", il contatore resta evidenziato; secondo clic toglie il filtro | ✅ |
+| P2-c Filtro "Miei" | Nome git del repository letto dall'analisi; pillola "Miei 26", visibile solo se ci sono branch propri | ✅ |
+| P2-d Legenda | Tasto "?" (anche con Maiusc) e pulsante "?" accanto a Report | ✅ |
+| Difetto trovato e corretto | Nel fascicolo, "Rapporto con le timeline di base" spezzava i nomi lettera per lettera quando la linea di vista aveva un nome lungo: ora i nomi restano su una riga e i lunghi vengono troncati | ✅ |
+
+Autovalutazione: nessuno dei quattro interventi aggiunge pannelli o passaggi. I contatori, prima solo
+decorativi, ora hanno una funzione; il filtro "Miei" compare solo quando serve; lo stato nell'URL non si
+vede ma evita di ricostruire la vista dopo ogni ricaricamento.
+
+Limite: lo stato nell'URL descrive la vista ma non le spunte della potatura multipla, che restano volutamente
+volatili (un'azione distruttiva non deve sopravvivere a un ricaricamento).
+
+### Prossimi passi
+
+Restano solo i P3 (command palette, mascotte silenziabile), da rivalutare con l'uso reale.

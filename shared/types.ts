@@ -81,6 +81,8 @@ export interface RepoSnapshot {
   generatedAt: string;
   headBranch: string;
   dirty: boolean;
+  /** git user.name configured for this repository: used by the "my branches" filter. */
+  me?: string;
   remote: string | null;
   bases: string[];
   primaryBase: string;

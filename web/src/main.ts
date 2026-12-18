@@ -4,7 +4,9 @@ import { ACTION_LABEL, STATUS_LABEL, esc, fmtAge, fmtDate, presence, shortName }
 import { initMascot, mood, say } from "./mascot.ts";
 import { markPruning, renderTimeline } from "./timeline.ts";
 
-type Filter = "all" | SuggestedAction | "merged";
+type StatusFilter = "active" | "stale" | "gone";
+type Filter = "all" | SuggestedAction | "merged" | "mine" | StatusFilter;
+const STATUS_FILTERS: Record<StatusFilter, string> = { active: "Attive", stale: "Nexus", gone: "Orfane" };
 type Range = "90" | "180" | "365" | "all";
 type Sort = "name" | "recent" | "oldest" | "commits" | "behind";
 
@@ -58,6 +60,19 @@ function toast(msg: string, kind: "ok" | "err" = "ok"): void {
   say(msg, kind === "err" ? 6000 : 3600);
 }
 
+/** Branches whose last author is the git user configured in the repository. */
+function isMine(b: BranchInfo): boolean {
+  const me = state.snap?.me?.toLowerCase();
+  return !!me && b.tip.author.toLowerCase() === me;
+}
+
+function setFilter(f: Filter): void {
+  state.filter = f;
+  renderHeader();
+  renderList();
+  renderTimelineView();
+}
+
 function matchesFilter(b: BranchInfo): boolean {
   if (b.isBase) return false;
   if (state.search) {
@@ -66,6 +81,8 @@ function matchesFilter(b: BranchInfo): boolean {
   }
   if (state.filter === "all") return true;
   if (state.filter === "merged") return b.status === "merged";
+  if (state.filter === "mine") return isMine(b);
+  if (state.filter in STATUS_FILTERS) return b.status === state.filter;
   return b.suggestion.action === state.filter;
 }
 
@@ -101,11 +118,11 @@ function renderHeader(): void {
         ? `<div class="stats">
             <span class="chip"><span class="dot base"></span>${esc(s.primaryBase)}${s.bases.length > 1 ? ` <span class="meta">+ ${esc(s.bases.slice(1).join(", "))}</span>` : ""}</span>
             ${s.viewBase && currentBase() === s.viewBase ? `<span class="chip view" title="Linea in vista: non è una base sacra"><span class="dot active"></span>vista <b>${esc(shortName(s.viewBase))}</b></span>` : ""}
-            <span class="chip" title="Varianti attive"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
-            <span class="chip" title="Già riconvergite nella sacred timeline"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
-            <span class="chip" title="Nexus event: inattive e non confluite"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
-            <span class="chip" title="Solo locali con remoto rimosso"><span class="dot gone"></span>orfane <b>${s.stats.gone}</b></span>
-            <span class="chip">varianti <b>${s.stats.total}</b></span>
+            <span class="chip filterable ${state.filter === "active" ? "on" : ""}" data-chip-filter="active" role="button" tabindex="0" aria-pressed="${state.filter === "active"}" title="Varianti attive · clic per filtrare la lista"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
+            <span class="chip filterable ${state.filter === "merged" ? "on" : ""}" data-chip-filter="merged" role="button" tabindex="0" aria-pressed="${state.filter === "merged"}" title="Già riconvergite nella sacred timeline · clic per filtrare la lista"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
+            <span class="chip filterable ${state.filter === "stale" ? "on" : ""}" data-chip-filter="stale" role="button" tabindex="0" aria-pressed="${state.filter === "stale"}" title="Nexus event: inattive e non confluite · clic per filtrare la lista"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
+            <span class="chip filterable ${state.filter === "gone" ? "on" : ""}" data-chip-filter="gone" role="button" tabindex="0" aria-pressed="${state.filter === "gone"}" title="Solo locali con remoto rimosso · clic per filtrare la lista"><span class="dot gone"></span>orfane <b>${s.stats.gone}</b></span>
+            <span class="chip filterable ${state.filter === "all" ? "on" : ""}" data-chip-filter="all" role="button" tabindex="0" aria-pressed="${state.filter === "all"}" title="Tutte le varianti · clic per filtrare la lista">varianti <b>${s.stats.total}</b></span>
           </div>
           <div class="meta">HEAD <b style="color:var(--fg)">${esc(s.headBranch)}</b>${s.dirty ? ' · <span class="warn">modifiche locali</span>' : ""} · analisi ${new Date(s.generatedAt).toLocaleTimeString("it-IT")} (${s.timingMs} ms)</div>`
         : ""
@@ -145,6 +162,19 @@ function renderHeader(): void {
     if (state.snap?.bases.includes(state.base)) renderAll();
     else void loadSnapshot(false);
   });
+  headerEl.querySelectorAll<HTMLElement>("[data-chip-filter]").forEach((c) => {
+    const f = c.dataset.chipFilter as Filter;
+    // A second click on the active counter clears the filter.
+    const apply = (): void => setFilter(state.filter === f && f !== "all" ? "all" : f);
+    c.addEventListener("click", apply);
+    c.addEventListener("keydown", (ev) => {
+      const { key: pressed } = ev;
+      if (pressed === "Enter" || pressed === " ") {
+        ev.preventDefault();
+        apply();
+      }
+    });
+  });
   $("btn-fetch").addEventListener("click", () => void doFetch());
   $("btn-reload").addEventListener("click", () => void loadSnapshot(true));
   $("btn-audit").addEventListener("click", () => void showAudit());
@@ -175,7 +205,8 @@ function buildReport(rows: BranchInfo[]): string {
   const s = state.snap!;
   const order: SuggestedAction[] = ["delete", "review", "merge", "keep"];
   const title: Record<SuggestedAction, string> = { delete: "Da potare", review: "Da rivedere", merge: "Da riconvergere", keep: "In corso" };
-  const filterLabel = state.filter === "all" ? "tutte" : state.filter === "merged" ? "riconvergite" : title[state.filter as SuggestedAction].toLowerCase();
+  const special: Partial<Record<Filter, string>> = { all: "tutte", merged: "riconvergite", mine: `miei (${s.me ?? "?"})`, active: "attive", stale: "nexus", gone: "orfane" };
+  const filterLabel = special[state.filter] ?? title[state.filter as SuggestedAction].toLowerCase();
   const out = [
     `## Timekeeper · ${s.repo.name}`,
     "",
@@ -218,7 +249,11 @@ function renderList(): void {
     review: s.branches.filter((b) => b.suggestion.action === "review").length,
     merge: s.branches.filter((b) => b.suggestion.action === "merge").length,
     keep: s.branches.filter((b) => !b.isBase && b.suggestion.action === "keep").length,
-    merged: s.stats.merged
+    merged: s.stats.merged,
+    mine: s.branches.filter((b) => !b.isBase && isMine(b)).length,
+    active: s.stats.active,
+    stale: s.stats.stale,
+    gone: s.stats.gone
   };
   const filters: [Filter, string][] = [
     ["all", "Tutte"],
@@ -227,6 +262,9 @@ function renderList(): void {
     ["keep", "In corso"],
     ["merged", "Riconvergite"]
   ];
+  if (counts.mine > 0) filters.push(["mine", "Miei"]);
+  // Status filters come from the header counters: shown as a removable pill only while active.
+  if (state.filter in STATUS_FILTERS) filters.push([state.filter, STATUS_FILTERS[state.filter as StatusFilter]]);
   const prunable = rows.filter((b) => b.suggestion.action === "delete" && canPrune(b));
   // Rebuilding the markup resets the scroll of the registry: keep the position across renders.
   const prevScroll = listEl.querySelector<HTMLElement>(".rows")?.scrollTop ?? 0;
@@ -234,10 +272,13 @@ function renderList(): void {
     <div class="toolbar">
       <span class="eyebrow">Variant registry · ${esc(s.repo.name)}</span>
       <input type="text" id="search" placeholder="cerca variante o autore…  ( / )" aria-label="Cerca per nome del branch o autore" value="${esc(state.search)}" />
-      <div class="filters" role="group" aria-label="Filtra per suggerimento">${filters.map(([f, l]) => `<span class="filter ${state.filter === f ? "active" : ""}" data-filter="${f}" role="button" tabindex="0" aria-pressed="${state.filter === f}">${l} ${counts[f]}</span>`).join("")}</div>
+      <div class="filters" role="group" aria-label="Filtra per suggerimento">${filters.map(([f, l]) => `<span class="filter ${state.filter === f ? "active" : ""}" data-filter="${f}" role="button" tabindex="0" aria-pressed="${state.filter === f}"${f in STATUS_FILTERS ? ' title="Clic per togliere il filtro"' : ""}>${l} ${counts[f]}${f in STATUS_FILTERS ? " ✕" : ""}</span>`).join("")}</div>
       <div class="sortbar">
         <label class="meta">Ordina <select id="sort" aria-label="Ordina la lista">${(Object.keys(SORT_LABEL) as Sort[]).map((k) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>${SORT_LABEL[k]}</option>`).join("")}</select></label>
-        <button class="small" id="btn-report" title="Copia negli appunti un report Markdown della lista filtrata" ${rows.length ? "" : "disabled"}>Report</button>
+        <span class="sortbar-actions">
+          <button class="small" id="btn-report" title="Copia negli appunti un report Markdown della lista filtrata" ${rows.length ? "" : "disabled"}>Report</button>
+          <button class="small" id="btn-keys" title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">?</button>
+        </span>
       </div>
     </div>
     <div class="rows" role="listbox" aria-label="Varianti (frecce o j/k per spostarsi, spazio per spuntare)">${s.branches
@@ -265,6 +306,7 @@ function renderList(): void {
       <button id="btn-check-all" ${prunable.length ? "" : "disabled"}>Seleziona (${prunable.length})</button>
       <button id="btn-prune-selected" class="danger" ${state.checked.size ? "" : "disabled"}>Prune (${state.checked.size})</button>
     </div>`;
+  syncUrl();
   const rowsEl = listEl.querySelector<HTMLElement>(".rows");
   if (rowsEl) {
     rowsEl.scrollTop = prevScroll;
@@ -283,9 +325,8 @@ function renderList(): void {
   });
   listEl.querySelectorAll<HTMLElement>(".filter").forEach((f) => {
     const apply = (): void => {
-      state.filter = f.dataset.filter as Filter;
-      renderList();
-      renderTimelineView();
+      const f2 = f.dataset.filter as Filter;
+      setFilter(f2 in STATUS_FILTERS && state.filter === f2 ? "all" : f2);
       listEl.querySelector<HTMLElement>(`.filter[data-filter="${state.filter}"]`)?.focus();
     };
     f.addEventListener("click", apply);
@@ -303,6 +344,7 @@ function renderList(): void {
     renderList();
   });
   $("btn-report").addEventListener("click", () => void copyReport(rows));
+  $("btn-keys").addEventListener("click", showShortcuts);
   // If no row is focusable yet (nothing selected), Tab lands on the first one.
   if (rowsEl && !rowsEl.querySelector('.row[tabindex="0"]')) rowsEl.querySelector<HTMLElement>(".row")?.setAttribute("tabindex", "0");
   listEl.querySelectorAll<HTMLElement>(".row").forEach((r) =>
@@ -555,6 +597,35 @@ function renderAll(): void {
   renderList();
   renderTimelineView();
   renderDrawer();
+}
+
+/* ------------------------------------------------------------------ view state in the URL (P2-a) */
+
+const FILTERS: Filter[] = ["all", "delete", "review", "merge", "keep", "merged", "mine", "active", "stale", "gone"];
+
+/** Mirror repo, line, filter, search and selection in the hash, so a reload (or a bookmark) reopens the same view. */
+function syncUrl(): void {
+  if (!state.repoId) return;
+  const p = new URLSearchParams();
+  p.set("repo", state.repoId);
+  if (state.base && state.snap && state.base !== state.snap.primaryBase) p.set("line", state.base);
+  if (state.filter !== "all") p.set("filter", state.filter);
+  if (state.search) p.set("q", state.search);
+  if (state.selected) p.set("branch", state.selected);
+  const hash = `#${p.toString()}`;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+function readUrl(): { repo?: string; line?: string; filter?: Filter; q?: string; branch?: string } {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const filter = p.get("filter") as Filter | null;
+  return {
+    repo: p.get("repo") ?? undefined,
+    line: p.get("line") ?? undefined,
+    filter: filter && FILTERS.includes(filter) ? filter : undefined,
+    q: p.get("q") ?? undefined,
+    branch: p.get("branch") ?? undefined
+  };
 }
 
 /* ------------------------------------------------------------------ modal */
@@ -987,13 +1058,49 @@ async function boot(): Promise<void> {
     toast(`Server non raggiungibile: ${String(e)}`, "err");
     return;
   }
-  const id = state.repos.some((r) => r.id === state.repoId) ? state.repoId! : state.repos[0]?.id;
-  if (id) await selectRepo(id);
-  else renderAll();
+  const url = readUrl();
+  const wanted = url.repo && state.repos.some((r) => r.id === url.repo) ? url.repo : state.repoId;
+  const id = state.repos.some((r) => r.id === wanted) ? wanted! : state.repos[0]?.id;
+  if (!id) {
+    renderAll();
+    return;
+  }
+  await selectRepo(id);
+  // Reopen the view described by the URL: line first (it may need a new analysis), then filters and selection.
+  if (url.filter) state.filter = url.filter;
+  if (url.q) state.search = url.q;
+  if (url.line && state.snap && url.line !== state.snap.primaryBase && state.snap.branches.some((b) => b.name === url.line)) {
+    state.base = url.line;
+    if (state.snap.bases.includes(url.line)) renderAll();
+    else await loadSnapshot(false);
+  } else renderAll();
+  if (url.branch && state.snap?.branches.some((b) => b.name === url.branch)) await select(url.branch);
 }
+window.addEventListener("hashchange", () => {
+  // Manual edits or bookmarks opened in the same tab.
+  if (readUrl().repo !== state.repoId || readUrl().branch !== (state.selected ?? undefined)) location.reload();
+});
 
 window.addEventListener("resize", () => renderTimelineView());
 void boot();
+function showShortcuts(): void {
+  const keys: [string, string][] = [
+    ["/", "Cerca per nome o autore"],
+    ["↓ ↑  ·  j k", "Scorri la lista e apri il fascicolo"],
+    ["Spazio", "Spunta la variante per la potatura multipla"],
+    ["Invio", "Apri la riga a fuoco"],
+    ["Esc", "Chiudi modulo, ricerca o fascicolo"],
+    ["?", "Mostra questa legenda"]
+  ];
+  openModal({
+    title: "Scorciatoie da tastiera",
+    stamp: "info",
+    stampText: "Manual",
+    html: `<dl class="keys">${keys.map(([k, d]) => `<dt>${k.split("  ·  ").map((x) => x.split(" ").map((c) => `<kbd>${esc(c)}</kbd>`).join(" ")).join(" <span class=\"meta\">o</span> ")}</dt><dd>${esc(d)}</dd>`).join("")}</dl>
+      <div class="note">I contatori nell'header filtrano la lista: un secondo clic toglie il filtro. La vista corrente resta nell'indirizzo della pagina, quindi sopravvive al ricaricamento.</div>`
+  });
+}
+
 /** Move the selection in the registry by `delta` rows (keyboard navigation) and keep the focus on it. */
 function moveSelection(delta: number): void {
   const rows = [...listEl.querySelectorAll<HTMLElement>(".row")];
@@ -1027,6 +1134,9 @@ window.addEventListener("keydown", (ev) => {
   if (pressed === "/") {
     ev.preventDefault();
     ($("search") as HTMLInputElement).focus();
+  } else if (pressed === "?") {
+    ev.preventDefault();
+    showShortcuts();
   } else if (pressed === "ArrowDown" || pressed === "j") {
     ev.preventDefault();
     moveSelection(1);

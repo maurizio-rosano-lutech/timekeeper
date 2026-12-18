@@ -170,13 +170,15 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
   const inside = await gitTry(cwd, ["rev-parse", "--is-inside-work-tree"]);
   if (!inside.ok) throw new Error(`${cfg.path} non è un repository git`);
 
-  const [headOut, statusOut, remotesOut, refs] = await Promise.all([
+  const [headOut, statusOut, remotesOut, refs, userOut] = await Promise.all([
     gitTry(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]),
     git(cwd, ["status", "--porcelain"]),
     git(cwd, ["remote"]),
-    listRefs(cwd)
+    listRefs(cwd),
+    gitTry(cwd, ["config", "user.name"])
   ]);
   const headBranch = headOut.ok ? headOut.stdout.trim() : "HEAD";
+  const me = userOut.ok ? userOut.stdout.trim() || undefined : undefined;
   const dirty = statusOut.trim().length > 0;
   const remotes = lines(remotesOut);
   const remote = remotes.includes("origin") ? "origin" : remotes[0] ?? null;
@@ -419,6 +421,7 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
     generatedAt: now,
     headBranch,
     dirty,
+    me,
     remote,
     bases,
     primaryBase,

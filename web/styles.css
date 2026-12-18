@@ -325,8 +325,10 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); background-image: repeating-linear-gradient(0deg, transparent 0 18px, rgba(100, 66, 49, 0.1) 18px 19px); }
 .paper .eyebrow { color: #a3301c; margin-bottom: 4px; }
 .paper .stamp { position: absolute; right: 10px; top: 8px; font-size: 11px; padding: 2px 8px; transform: rotate(8deg); opacity: 0.8; }
-.rel { display: grid; grid-template-columns: 1fr auto auto; gap: 5px 12px; font-size: 12px; align-items: center; }
-.rel .base { color: var(--c-base); }
+.rel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 5px 12px; font-size: 12px; align-items: center; }
+/* Long line names (view line on a variant) are truncated instead of breaking letter by letter. */
+.rel .base { color: var(--c-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.rel > span:nth-child(3n+2) { overflow-wrap: normal; word-break: normal; }
 .rel .ok { color: var(--c-merged); }
 .rel .no { color: var(--fg-dim); }
 .commits { list-style: none; margin: 0; padding: 0; font-size: 11px; }
@@ -426,3 +428,15 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
   .controls button { padding: 5px 10px; font-size: 10.5px; white-space: nowrap; }
 }
 .controls button { white-space: nowrap; }
+
+/* ---------------------------------------------------------------- P2: clickable counters, legend */
+.chip.filterable { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.chip.filterable:hover { border-color: var(--amber); }
+.chip.filterable.on { border-color: var(--amber); background: rgba(255, 154, 31, 0.16); color: var(--cream); }
+.chip.filterable:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 1px; }
+.sortbar-actions { display: inline-flex; gap: 6px; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; align-items: center; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; }
+kbd { display: inline-block; min-width: 18px; padding: 2px 6px; border: 1.5px solid var(--ink); border-bottom-width: 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.45);
+  font-family: var(--font-ui); font-size: 11px; text-align: center; color: var(--ink); }
