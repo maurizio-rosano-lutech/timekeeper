@@ -384,7 +384,8 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
 .modal input[type="text"] { background: rgba(255, 255, 255, 0.5); color: var(--ink); border-color: var(--maroon); font-family: var(--font-ui); }
 .modal .spacer { flex: 1; }
 .audit { list-style: none; margin: 0; padding: 0; font-size: 11.5px; }
-.audit li { padding: 6px 0; border-bottom: 1px dashed rgba(100, 66, 49, 0.4); display: grid; grid-template-columns: 150px 80px 1fr; gap: 8px; }
+.audit li { padding: 6px 0; border-bottom: 1px dashed rgba(100, 66, 49, 0.4); display: grid; grid-template-columns: 150px 70px 1fr auto; gap: 8px; align-items: center; }
+.audit li > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* Toasts: ticker */
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 96; }
@@ -401,3 +402,27 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- keyboard & focus (UX evolution U1) */
+.row:focus { outline: none; }
+.row:focus-visible, .filter:focus-visible, .tab:focus-visible, button:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: -2px; box-shadow: 0 0 0 4px rgba(255, 154, 31, 0.2); }
+.sortbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sortbar label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sortbar select { font-size: 10.5px; padding-top: 3px; padding-bottom: 3px; max-width: 190px; }
+
+/* ---------------------------------------------------------------- compact header on medium screens (U2) */
+@media (max-width: 1280px) {
+  .header { gap: 6px 12px; padding: 9px 14px 8px; }
+  .emblem { width: 40px; height: 40px; }
+  .brand .title { font-size: 17px; }
+  .brand .sub { font-size: 8.5px; margin-top: 3px; }
+  .brand .motto { font-size: 10px; }
+  .mascot { width: 50px; height: 58px; }
+  .tab { padding: 5px 11px 5px; font-size: 11px; }
+  .chip { padding: 3px 8px; font-size: 10px; gap: 5px; }
+  .chip b { font-size: 12px; }
+  .header .meta { font-size: 10px; }
+  .controls { gap: 6px; flex-wrap: wrap; }
+  .controls button { padding: 5px 10px; font-size: 10.5px; white-space: nowrap; }
+}
+.controls button { white-space: nowrap; }

@@ -136,6 +136,14 @@ export interface DeleteRequest {
   dryRun?: boolean;
 }
 
+/** Recreate a pruned branch at the SHA recorded in the audit log. */
+export interface RestoreRequest {
+  branch: string;
+  sha: string;
+  push: boolean;
+  dryRun?: boolean;
+}
+
 export interface CreateBranchRequest {
   name: string;
   from: string;
@@ -168,7 +176,7 @@ export interface AddRepoRequest {
 export interface AuditEntry {
   ts: string;
   repo: string;
-  action: "merge" | "delete" | "fetch" | "branch";
+  action: "merge" | "delete" | "fetch" | "branch" | "restore";
   params: Record<string, unknown>;
   ok: boolean;
   summary: string;

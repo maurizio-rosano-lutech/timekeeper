@@ -3,9 +3,9 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
-import type { AddRepoRequest, AppConfig, CommitInfo, CreateBranchRequest, DeleteRequest, FsListing, MergeRequest, RepoConfig, RepoSnapshot, RepoSummary } from "../shared/types.ts";
+import type { AddRepoRequest, AppConfig, CommitInfo, CreateBranchRequest, DeleteRequest, FsListing, MergeRequest, RepoConfig, RepoSnapshot, RepoSummary, RestoreRequest } from "../shared/types.ts";
 import { RelationCache, analyzeRepo } from "./analyze.ts";
-import { Audit, createBranch, deleteBranch, fetchRepo, mergeBranch } from "./actions.ts";
+import { Audit, createBranch, deleteBranch, fetchRepo, mergeBranch, restoreBranch } from "./actions.ts";
 import { assertBranchName, git, gitTry, lines } from "./git.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -165,6 +165,15 @@ route("POST", "/api/repos/:id/actions/branch", async ({ cfg, params, req }) => {
   const body = await readJson<CreateBranchRequest>(req);
   const snap = await snapshotFor(cfg, params.id, false);
   const res = await createBranch(repo, snap, body, audit);
+  if (!res.dryRun) forgetSnapshots(params.id);
+  return res;
+});
+
+route("POST", "/api/repos/:id/actions/restore", async ({ cfg, params, req }) => {
+  const repo = repoById(cfg, params.id);
+  const body = await readJson<RestoreRequest>(req);
+  const snap = await snapshotFor(cfg, params.id, false);
+  const res = await restoreBranch(repo, snap, body, audit);
   if (!res.dryRun) forgetSnapshots(params.id);
   return res;
 });
