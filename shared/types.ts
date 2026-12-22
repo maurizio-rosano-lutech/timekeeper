@@ -57,7 +57,12 @@ export interface BranchInfo {
   /** Divergence of the local branch versus its remote counterpart, when both exist. */
   localVsRemote?: { ahead: number; behind: number };
   relations: BaseRelation[];
+  /** Relation used for status and suggestion: the sacred primary base, or the view line for branches on it. */
   primary?: BaseRelation;
+  /** This branch is the variant currently used as temporary trunk (view line). */
+  isLine?: boolean;
+  /** With a view line: the branch was born from it or merged into it, so it is judged against the line. */
+  onLine?: boolean;
   /** Nearest branch this one grew out of (same fork point from the base, shared history beyond it). */
   parent?: { name: string; forkSha: string; forkDate: string };
   status: BranchStatus;
@@ -128,6 +133,8 @@ export interface MergeRequest {
   push: boolean;
   /** Prune the source branch (local + remote) once the merge into a sacred base has been pushed. */
   deleteAfter?: boolean;
+  /** View line in use: merging into it behaves like merging into a sacred base. */
+  line?: string;
   dryRun?: boolean;
 }
 
@@ -135,6 +142,8 @@ export interface DeleteRequest {
   branch: string;
   scope: "local" | "remote" | "both";
   force?: boolean;
+  /** View line in use: a branch merged into it counts as merged. */
+  line?: string;
   dryRun?: boolean;
 }
 

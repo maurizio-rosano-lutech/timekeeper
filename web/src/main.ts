@@ -7,8 +7,13 @@ import { markPruning, renderTimeline } from "./timeline.ts";
 type StatusFilter = "active" | "stale" | "gone";
 type Filter = "all" | SuggestedAction | "merged" | "mine" | StatusFilter;
 const STATUS_FILTERS: Record<StatusFilter, string> = { active: "Attive", stale: "Nexus", gone: "Orfane" };
-type Range = "90" | "180" | "365" | "all";
+type Range = "30" | "90" | "180" | "365" | "all" | "custom";
 type Sort = "name" | "recent" | "oldest" | "commits" | "behind";
+
+/** Local calendar day as YYYY-MM-DD (the value format of date inputs). */
+function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 interface State {
   repos: RepoSummary[];
@@ -19,6 +24,9 @@ interface State {
   search: string;
   range: Range;
   sort: Sort;
+  /** Custom period (YYYY-MM-DD), used when range is "custom". */
+  from: string;
+  to: string;
   base: string | null;
   checked: Set<string>;
   commits: CommitInfo[] | null;
@@ -34,6 +42,8 @@ const state: State = {
   search: "",
   range: (localStorage.getItem("tk.range") as Range) || "180",
   sort: (localStorage.getItem("tk.sort") as Sort) || "name",
+  from: localStorage.getItem("tk.from") || isoDay(new Date(Date.now() - 30 * 86_400_000)),
+  to: localStorage.getItem("tk.to") || isoDay(new Date()),
   base: null,
   checked: new Set(),
   commits: null,
@@ -74,7 +84,7 @@ function setFilter(f: Filter): void {
 }
 
 function matchesFilter(b: BranchInfo): boolean {
-  if (b.isBase) return false;
+  if (!inPool(b)) return false;
   if (state.search) {
     const q = state.search.toLowerCase();
     if (!b.name.toLowerCase().includes(q) && !b.tip.author.toLowerCase().includes(q)) return false;
@@ -87,6 +97,14 @@ function matchesFilter(b: BranchInfo): boolean {
 }
 
 function rangeDates(): { from: Date; to: Date } {
+  if (state.range === "custom") {
+    // Whole days in local time; a reversed period is read the right way round.
+    let [a, b] = [state.from, state.to].sort();
+    if (!a) a = b;
+    const from = new Date(`${a}T00:00:00`);
+    const to = new Date(`${b}T23:59:59`);
+    if (!isNaN(from.getTime()) && !isNaN(to.getTime())) return { from, to };
+  }
   const to = new Date();
   to.setDate(to.getDate() + 4);
   const from = new Date();
@@ -95,13 +113,25 @@ function rangeDates(): { from: Date; to: Date } {
     from.setTime(isFinite(min) ? min : from.getTime() - 365 * 86_400_000);
     from.setDate(from.getDate() - 7);
   } else {
-    from.setDate(from.getDate() - Number(state.range === "all" ? 365 : state.range));
+    from.setDate(from.getDate() - Number(state.range === "all" || state.range === "custom" ? 365 : state.range));
   }
   return { from, to };
 }
 
 function canPrune(b: BranchInfo): boolean {
-  return !b.isBase && !b.isProtected;
+  return !b.isBase && !b.isProtected && !b.isLine;
+}
+
+/** Branches the registry works on: all of them, or only those on the variant used as trunk (view line). */
+function inPool(b: BranchInfo): boolean {
+  if (b.isBase || b.isLine) return false;
+  return state.snap?.viewBase ? !!b.onLine : true;
+}
+
+/** The variant used as temporary trunk, when one is in view. */
+function lineName(): string | undefined {
+  const s = state.snap;
+  return s?.viewBase && currentBase() === s.viewBase ? s.viewBase : undefined;
 }
 
 /* ------------------------------------------------------------------ render */
@@ -140,11 +170,22 @@ function renderHeader(): void {
           : ""
       }
       <select id="range" title="Intervallo temporale">
+        <option value="30" ${state.range === "30" ? "selected" : ""}>30 giorni</option>
         <option value="90" ${state.range === "90" ? "selected" : ""}>90 giorni</option>
         <option value="180" ${state.range === "180" ? "selected" : ""}>6 mesi</option>
         <option value="365" ${state.range === "365" ? "selected" : ""}>1 anno</option>
         <option value="all" ${state.range === "all" ? "selected" : ""}>Tutto</option>
+        <option value="custom" ${state.range === "custom" ? "selected" : ""}>Personalizzato…</option>
       </select>
+      ${
+        state.range === "custom"
+          ? `<span class="period" role="group" aria-label="Periodo personalizzato">
+              <input type="date" id="range-from" value="${esc(state.from)}" max="${isoDay(new Date())}" aria-label="Dal" title="Dal" />
+              <span class="meta">→</span>
+              <input type="date" id="range-to" value="${esc(state.to)}" max="${isoDay(new Date())}" aria-label="Al" title="Al" />
+            </span>`
+          : ""
+      }
       <button id="btn-fetch" title="git fetch --prune --all">⟳ Sync</button>
       <button id="btn-reload" title="Rianalizza i branch">Rianalizza</button>
       <button id="btn-audit" title="Registro delle azioni eseguite">Registro</button>
@@ -154,12 +195,29 @@ function renderHeader(): void {
   $("range").addEventListener("change", (e) => {
     state.range = (e.target as HTMLSelectElement).value as Range;
     localStorage.setItem("tk.range", state.range);
+    renderHeader(); // shows or hides the date fields
     renderTimelineView();
+    syncUrl();
+    if (state.range === "custom") document.getElementById("range-from")?.focus();
   });
+  for (const id of ["range-from", "range-to"] as const) {
+    document.getElementById(id)?.addEventListener("change", (e) => {
+      const v = (e.target as HTMLInputElement).value;
+      if (!v) return;
+      if (id === "range-from") state.from = v;
+      else state.to = v;
+      localStorage.setItem("tk.from", state.from);
+      localStorage.setItem("tk.to", state.to);
+      renderTimelineView();
+      syncUrl();
+    });
+  }
   document.getElementById("base")?.addEventListener("change", (e) => {
     state.base = (e.target as HTMLSelectElement).value;
-    // Sacred bases are already in the snapshot; any other line needs its relations computed server-side.
-    if (state.snap?.bases.includes(state.base)) renderAll();
+    state.checked.clear();
+    // Sacred bases are in every snapshot, but a snapshot computed for a view line judges branches against that
+    // line: going back to a sacred base needs the plain analysis (cached server-side, so it is instant).
+    if (state.snap?.bases.includes(state.base) && !state.snap.viewBase) renderAll();
     else void loadSnapshot(false);
   });
   headerEl.querySelectorAll<HTMLElement>("[data-chip-filter]").forEach((c) => {
@@ -210,7 +268,7 @@ function buildReport(rows: BranchInfo[]): string {
   const out = [
     `## Timekeeper · ${s.repo.name}`,
     "",
-    `Analisi del ${new Date(s.generatedAt).toLocaleString("it-IT")} · base ${s.primaryBase} · filtro: ${filterLabel}${state.search ? ` · ricerca "${state.search}"` : ""} · ${rows.length} branch`,
+    `Analisi del ${new Date(s.generatedAt).toLocaleString("it-IT")} · ${lineName() ? `linea ${lineName()}` : `base ${s.primaryBase}`} · filtro: ${filterLabel}${state.search ? ` · ricerca "${state.search}"` : ""} · ${rows.length} branch`,
     ""
   ];
   for (const a of order) {
@@ -243,14 +301,15 @@ function renderList(): void {
     return;
   }
   const rows = sortRows(s.branches.filter(matchesFilter));
+  const pool = s.branches.filter(inPool);
   const counts: Record<Filter, number> = {
-    all: s.branches.filter((b) => !b.isBase).length,
-    delete: s.branches.filter((b) => b.suggestion.action === "delete").length,
-    review: s.branches.filter((b) => b.suggestion.action === "review").length,
-    merge: s.branches.filter((b) => b.suggestion.action === "merge").length,
-    keep: s.branches.filter((b) => !b.isBase && b.suggestion.action === "keep").length,
+    all: pool.length,
+    delete: pool.filter((b) => b.suggestion.action === "delete").length,
+    review: pool.filter((b) => b.suggestion.action === "review").length,
+    merge: pool.filter((b) => b.suggestion.action === "merge").length,
+    keep: pool.filter((b) => b.suggestion.action === "keep").length,
     merged: s.stats.merged,
-    mine: s.branches.filter((b) => !b.isBase && isMine(b)).length,
+    mine: pool.filter((b) => isMine(b)).length,
     active: s.stats.active,
     stale: s.stats.stale,
     gone: s.stats.gone
@@ -282,12 +341,13 @@ function renderList(): void {
       </div>
     </div>
     <div class="rows" role="listbox" aria-label="Varianti (frecce o j/k per spostarsi, spazio per spuntare)">${s.branches
-      .filter((b) => b.isBase)
+      .filter((b) => b.isBase || b.isLine)
+      .sort((a, b) => Number(!!b.isLine) - Number(!!a.isLine))
       .map(
-        (b) => `<div class="row base ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" title="Timeline di base" role="option" tabindex="${state.selected === b.name ? 0 : -1}" aria-selected="${state.selected === b.name}">
-          <span class="dot base"></span>
-          <span class="name">${esc(b.name)}<small>${esc(fmtAge(b.ageDays))} · ${esc(b.tip.author)}</small></span>
-          <span class="stamp status-base">Sacred</span>
+        (b) => `<div class="row base ${b.isLine ? "line" : ""} ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" title="${b.isLine ? "Linea in vista: tronco temporaneo" : "Timeline di base"}" role="option" tabindex="${state.selected === b.name ? 0 : -1}" aria-selected="${state.selected === b.name}">
+          <span class="dot ${b.isLine ? "active" : "base"}"></span>
+          <span class="name">${esc(b.isLine ? shortName(b.name) : b.name)}<small>${esc(fmtAge(b.ageDays))} · ${esc(b.tip.author)}</small></span>
+          <span class="stamp status-base">${b.isLine ? "Linea" : "Sacred"}</span>
         </div>`
       )
       .join("")}${rows
@@ -384,7 +444,8 @@ function currentBase(): string {
 function fitRange(base: string, visible: Set<string>): { from: Date; to: Date } {
   const { from, to } = rangeDates();
   const s = state.snap;
-  if (!s) return { from, to };
+  // A custom period is an explicit choice: show exactly that window.
+  if (!s || state.range === "custom") return { from, to };
   const t0 = from.getTime();
   const t1 = to.getTime();
   const startOf = (b: BranchInfo): number | undefined => {
@@ -441,7 +502,13 @@ function renderDrawer(): void {
   const releaseTargets = others.filter(isRelease);
   const variantTargets = others.filter((n) => !isRelease(n));
   const optgroup = (label: string, names: string[]): string => (names.length ? `<optgroup label="${label}">${names.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</optgroup>` : "");
-  const mergeOptions = optgroup("Sacred", mergeTargets) + optgroup("Release", releaseTargets) + optgroup("Varianti", variantTargets);
+  const line = lineName();
+  const lineTarget = line && line !== b.name && !b.relations.find((r) => r.base === line)?.merged ? [line] : [];
+  const mergeOptions =
+    optgroup("Linea in vista", lineTarget) +
+    optgroup("Sacred", mergeTargets) +
+    optgroup("Release", releaseTargets.filter((n) => n !== line)) +
+    optgroup("Varianti", variantTargets.filter((n) => n !== line));
   const unmerged = !b.relations.some((r) => r.merged);
   drawerEl.innerHTML = `
     <div class="head"><div class="text"><span class="eyebrow">Variant file · ${esc(b.tip.sha.slice(0, 7))}</span><h2>${esc(b.name)}</h2></div><button class="close" id="drawer-close" title="Chiudi">×</button></div>
@@ -483,7 +550,7 @@ function renderDrawer(): void {
       </div>
     </section>
     <section>
-      <h3>Commit propri (non in ${esc(s.primaryBase)})</h3>
+      <h3>Commit propri (non in ${esc(shortName(b.primary?.base ?? s.primaryBase))})</h3>
       <ul class="commits" id="commits">${state.commits ? renderCommits(state.commits) : '<li class="meta">caricamento…</li>'}</ul>
     </section>
     <section class="actions">
@@ -528,7 +595,9 @@ function renderDrawer(): void {
       <div class="group">
         <div class="title">Pruning · elimina</div>
         ${
-          b.isProtected
+          b.isLine
+            ? '<div class="note">È la linea in vista: per eliminarla torna prima a develop o scegli un\'altra linea.</div>'
+            : b.isProtected
             ? '<div class="note">Branch protetto dalla configurazione: eliminazione solo manuale.</div>'
             : `<div class="line">
                 ${b.local ? '<label><input type="radio" name="scope" value="local" /> locale</label>' : ""}
@@ -556,7 +625,7 @@ function renderDrawer(): void {
   const pruneBox = document.getElementById("merge-prune") as HTMLInputElement | null;
   const syncPrune = (): void => {
     if (!intoSel || !pruneBox) return;
-    const sacred = s.bases.includes(intoSel.value);
+    const sacred = s.bases.includes(intoSel.value) || intoSel.value === lineName();
     pruneBox.disabled = !sacred;
     if (!sacred) pruneBox.checked = false;
     document.getElementById("merge-prune-wrap")?.classList.toggle("disabled", !sacred);
@@ -611,12 +680,16 @@ function syncUrl(): void {
   if (state.base && state.snap && state.base !== state.snap.primaryBase) p.set("line", state.base);
   if (state.filter !== "all") p.set("filter", state.filter);
   if (state.search) p.set("q", state.search);
+  if (state.range === "custom") {
+    p.set("from", state.from);
+    p.set("to", state.to);
+  }
   if (state.selected) p.set("branch", state.selected);
   const hash = `#${p.toString()}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }
 
-function readUrl(): { repo?: string; line?: string; filter?: Filter; q?: string; branch?: string } {
+function readUrl(): { repo?: string; line?: string; filter?: Filter; q?: string; branch?: string; from?: string; to?: string } {
   const p = new URLSearchParams(location.hash.slice(1));
   const filter = p.get("filter") as Filter | null;
   return {
@@ -624,7 +697,9 @@ function readUrl(): { repo?: string; line?: string; filter?: Filter; q?: string;
     line: p.get("line") ?? undefined,
     filter: filter && FILTERS.includes(filter) ? filter : undefined,
     q: p.get("q") ?? undefined,
-    branch: p.get("branch") ?? undefined
+    branch: p.get("branch") ?? undefined,
+    from: /^\d{4}-\d{2}-\d{2}$/.test(p.get("from") ?? "") ? p.get("from")! : undefined,
+    to: /^\d{4}-\d{2}-\d{2}$/.test(p.get("to") ?? "") ? p.get("to")! : undefined
   };
 }
 
@@ -686,7 +761,7 @@ async function runMerge(branch: string, into: string, push: boolean, deleteAfter
   if (!state.repoId) return;
   let dry: ActionResult;
   try {
-    dry = await api.merge(state.repoId, { branch, into, push, deleteAfter, dryRun: true });
+    dry = await api.merge(state.repoId, { branch, into, push, deleteAfter, line: lineName(), dryRun: true });
   } catch (e) {
     toast(String(e), "err");
     return;
@@ -703,7 +778,7 @@ async function runMerge(branch: string, into: string, push: boolean, deleteAfter
     stamp: "merge",
     stampText: deleteAfter ? "Merge + prune" : undefined,
     onConfirm: async () => {
-      const res = await api.merge(state.repoId!, { branch, into, push, deleteAfter, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      const res = await api.merge(state.repoId!, { branch, into, push, deleteAfter, line: lineName(), dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
       const pruned = res.ok && res.output.some((l) => l.includes("potato dopo il merge"));
       toast(res.ok ? `${branch} riconvergito nella timeline ${into}${pruned ? " e potato" : ""}` : `Merge respinto: ${res.error}`, res.ok ? "ok" : "err");
       if (pruned) {
@@ -723,7 +798,7 @@ async function runDelete(branch: string, scope: DeleteRequest["scope"], force: b
   if (!state.repoId) return;
   let dry: ActionResult;
   try {
-    dry = await api.delete(state.repoId, { branch, scope, force, dryRun: true });
+    dry = await api.delete(state.repoId, { branch, scope, force, line: lineName(), dryRun: true });
   } catch (e) {
     toast(String(e), "err");
     return;
@@ -738,7 +813,7 @@ async function runDelete(branch: string, scope: DeleteRequest["scope"], force: b
     confirmLabel: "Autorizza pruning",
     confirmClass: "danger",
     onConfirm: async () => {
-      const res = await api.delete(state.repoId!, { branch, scope, force, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      const res = await api.delete(state.repoId!, { branch, scope, force, line: lineName(), dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
       toast(res.ok ? `Variante ${branch} potata dalla timeline` : `Pruning respinto: ${res.error}`, res.ok ? "ok" : "err");
       if (res.ok) {
         // Clear the form first so the reset charge on the monitor is visible, then file the record.
@@ -758,7 +833,7 @@ async function bulkPrune(): Promise<void> {
   if (!state.repoId || !state.snap) return;
   const names = [...state.checked].filter((n) => state.snap!.branches.some((b) => b.name === n));
   if (names.length === 0) return;
-  const dries = await Promise.all(names.map((n) => api.delete(state.repoId!, { branch: n, scope: "both", dryRun: true }).catch((e) => ({ ok: false, dryRun: true, plan: { title: n, commands: [], warnings: [] }, output: [], error: String(e) } as ActionResult))));
+  const dries = await Promise.all(names.map((n) => api.delete(state.repoId!, { branch: n, scope: "both", line: lineName(), dryRun: true }).catch((e) => ({ ok: false, dryRun: true, plan: { title: n, commands: [], warnings: [] }, output: [], error: String(e) } as ActionResult))));
   const bad = dries.filter((d) => !d.ok);
   const good = names.filter((_, i) => dries[i].ok);
   openModal({
@@ -773,7 +848,7 @@ async function bulkPrune(): Promise<void> {
       const results: string[] = [];
       const pruned: string[] = [];
       for (const n of good) {
-        const res = await api.delete(state.repoId!, { branch: n, scope: "both", dryRun: false }).catch((e) => ({ ok: false, error: String(e), output: [] } as unknown as ActionResult));
+        const res = await api.delete(state.repoId!, { branch: n, scope: "both", line: lineName(), dryRun: false }).catch((e) => ({ ok: false, error: String(e), output: [] } as unknown as ActionResult));
         results.push(`${res.ok ? "✓" : "✗"} ${n}${res.ok ? "" : " — " + res.error}`);
         if (res.ok) {
           pruned.push(n);
@@ -1007,7 +1082,7 @@ async function select(name: string | null): Promise<void> {
   renderDrawer();
   if (name && state.repoId) {
     try {
-      const commits = await api.commits(state.repoId, name);
+      const commits = await api.commits(state.repoId, name, lineName());
       if (state.selected === name) {
         state.commits = commits;
         const ul = document.getElementById("commits");
@@ -1069,6 +1144,11 @@ async function boot(): Promise<void> {
   // Reopen the view described by the URL: line first (it may need a new analysis), then filters and selection.
   if (url.filter) state.filter = url.filter;
   if (url.q) state.search = url.q;
+  if (url.from && url.to) {
+    state.range = "custom";
+    state.from = url.from;
+    state.to = url.to;
+  }
   if (url.line && state.snap && url.line !== state.snap.primaryBase && state.snap.branches.some((b) => b.name === url.line)) {
     state.base = url.line;
     if (state.snap.bases.includes(url.line)) renderAll();

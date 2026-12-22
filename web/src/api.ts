@@ -20,7 +20,8 @@ export const api = {
     const qs = q.toString();
     return call<RepoSnapshot>("GET", `/api/repos/${encodeURIComponent(id)}/snapshot${qs ? "?" + qs : ""}`);
   },
-  commits: (id: string, branch: string) => call<CommitInfo[]>("GET", `/api/repos/${encodeURIComponent(id)}/commits?branch=${encodeURIComponent(branch)}`),
+  commits: (id: string, branch: string, line?: string) =>
+    call<CommitInfo[]>("GET", `/api/repos/${encodeURIComponent(id)}/commits?branch=${encodeURIComponent(branch)}${line ? `&line=${encodeURIComponent(line)}` : ""}`),
   fetch: (id: string) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/fetch`),
   merge: (id: string, req: MergeRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/merge`, req),
   delete: (id: string, req: DeleteRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/delete`, req),
