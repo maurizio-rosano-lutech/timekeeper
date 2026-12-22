@@ -352,6 +352,15 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
           r.related = true; // the view base has no fork point from the trunk: everything is on its line
           return;
         }
+        if (!viewMerge) {
+          // Long-lived line still open (e.g. a project trunk that keeps merging the latest RCs): its fork point from
+          // the trunk moves forward at every alignment, so it cannot date the line's birth. A branch belongs to the
+          // line when it shares commits that exist only on the line, or was merged into it outside the trunk.
+          const trunkTip = baseShaOf(primaryBase);
+          const lineOnly = async (sha: string | null | undefined): Promise<boolean> => !!sha && !(await isAncestor(sha, trunkTip));
+          r.related = (await lineOnly(r.forkSha)) || (r.merged && (await lineOnly(r.mergeSha)));
+          return;
+        }
         const after = async (sha: string | null | undefined): Promise<boolean> => !!sha && sha !== viewFork && (await isAncestor(viewFork, sha));
         // Once the view base is merged into the trunk, branches cut from the trunk afterwards inherit its
         // commits without ever having been created from it.
@@ -385,8 +394,11 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
       r.forkDate = cache.getDate(r.forkSha) ?? p.tip.date;
       r.mergeDate = r.mergeSha ? cache.getDate(r.mergeSha) : r.merged ? p.tip.date : undefined;
     }
-    const primary = p.relations.find((r) => r.base === primaryBase);
     const isBase = bases.includes(p.name);
+    // With a view line the line acts as a temporary trunk: branches on it are judged against it, like develop.
+    const lineRel = view ? p.relations.find((r) => r.base === view) : undefined;
+    const onLine = !!lineRel && lineRel.related === true && !isBase;
+    const primary = onLine ? lineRel : p.relations.find((r) => r.base === primaryBase);
     const end = primary?.mergeDate ?? p.tip.date;
     const partial = {
       name: p.name,
@@ -398,22 +410,26 @@ export async function analyzeRepo(cfg: RepoConfig, defaultStaleDays: number, cac
       localVsRemote: p.localVsRemote,
       relations: p.relations,
       primary,
+      isLine: p.name === view || undefined,
+      onLine: onLine || undefined,
       parent: parentOf.has(p.name) ? { ...parentOf.get(p.name)!, forkDate: cache.getDate(parentOf.get(p.name)!.forkSha) ?? p.tip.date } : undefined,
       ageDays: daysBetween(p.tip.date, now),
       lifetimeDays: primary ? daysBetween(primary.forkDate, end) : 0
     };
-    const { status, suggestion } = classify(partial, staleDays, primaryBase);
+    const { status, suggestion } = classify(partial, staleDays, onLine ? view! : primaryBase);
     return { ...partial, status, suggestion };
   });
 
+  // Counters describe what is in view: the whole repository, or only the branches on the view line.
+  const pool = branches.filter((b) => !b.isBase && (view ? b.onLine : true));
   const stats: RepoStats = {
-    total: branches.filter((b) => !b.isBase).length,
-    merged: branches.filter((b) => b.status === "merged").length,
-    stale: branches.filter((b) => b.status === "stale").length,
-    active: branches.filter((b) => b.status === "active").length,
-    gone: branches.filter((b) => b.status === "gone").length,
-    release: branches.filter((b) => b.status === "release").length,
-    localOnly: branches.filter((b) => b.local && !b.remote && !b.isBase).length
+    total: pool.length,
+    merged: pool.filter((b) => b.status === "merged").length,
+    stale: pool.filter((b) => b.status === "stale").length,
+    active: pool.filter((b) => b.status === "active").length,
+    gone: pool.filter((b) => b.status === "gone").length,
+    release: pool.filter((b) => b.status === "release").length,
+    localOnly: pool.filter((b) => b.local && !b.remote).length
   };
 
   return {

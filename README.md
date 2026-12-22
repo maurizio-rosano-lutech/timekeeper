@@ -108,6 +108,17 @@ ondeggia al centro, **vene** che si staccano e si allontanano, due **redline** r
   tagliati dal tronco dopo che la variante vi è confluita, non vengono mostrati. Sacri e non eliminabili
   restano solo i branch configurati (basi e `protectedPatterns`, es. `release/*`): mettere una variante in
   vista non la protegge.
+- **Variante come tronco temporaneo.** Per i progetti lunghi che vivono su un feature branch indipendente da
+  develop (es. `feature/INT093_Risolve_W3`, riallineato con le RC e alimentato dai branch dei task), scegli
+  quella variante come linea e Timekeeper la tratta come develop:
+  - appartengono alla linea i branch che condividono commit presenti solo sulla linea, o che vi sono confluiti
+    con un merge che non è in develop: i riallineamenti con le RC non spostano la sua "nascita";
+  - stati, suggerimenti, filtri, contatori, "Commit propri" e potatura multipla sono calcolati rispetto alla
+    linea: un task già confluito nella linea è "Da potare" senza bisogno di "forza";
+  - nel fascicolo il merge propone la linea come prima destinazione, con l'eliminazione automatica dopo il
+    merge disponibile come per develop e master;
+  - la linea compare in cima alla lista con il timbro "Linea" e non può essere potata finché è in vista;
+    resta invece possibile riportarla in develop a fine progetto.
 - Le etichette che si sovrapporrebbero restano nascoste finché non passi il mouse o selezioni il ramo.
 
 ## La timeline (dettagli)
@@ -117,7 +128,10 @@ ondeggia al centro, **vene** che si staccano e si allontanano, due **redline** r
   Il punto pulsante è l'ultimo commit.
 - **Sotto**: varianti già riconvergite (verde acqua), dal punto di fork al merge commit.
 - Passa il mouse per i dettagli, clicca per aprire il pannello con commit propri, rapporto con ogni base e azioni.
-- Intervallo temporale selezionabile (90 giorni, 6 mesi, 1 anno, tutto); i filtri della lista si riflettono sulla timeline.
+- Intervallo temporale selezionabile (30 giorni, 90 giorni, 6 mesi, 1 anno, tutto) o **personalizzato** con
+  due date, per stringere il monitor su un periodo in cui sono nati molti branch: il periodo scelto viene
+  mostrato esattamente, senza adattamento automatico, ed è salvato nell'indirizzo della pagina. I filtri
+  della lista si riflettono sulla timeline.
 
 ## Tema TVA
 
@@ -196,8 +210,8 @@ conferma esplicita li esegue.
 | `GET /api/repos/:id/snapshot?refresh=1&base=<branch>` | analisi completa (cache in memoria senza `refresh`); con `base` calcola le relazioni anche verso quel branch e segna quali varianti gli sono legate |
 | `GET /api/repos/:id/commits?branch=` | commit propri del branch |
 | `POST /api/repos/:id/fetch` | fetch --prune |
-| `POST /api/repos/:id/actions/merge` | `{ branch, into, push, deleteAfter?, dryRun }` |
-| `POST /api/repos/:id/actions/delete` | `{ branch, scope: local|remote|both, force, dryRun }` |
+| `POST /api/repos/:id/actions/merge` | `{ branch, into, push, deleteAfter?, line?, dryRun }`; con `line` la variante in vista vale come tronco |
+| `POST /api/repos/:id/actions/delete` | `{ branch, scope: local|remote|both, force, line?, dryRun }`; con `line` un branch confluito nella linea è "confluito" |
 | `POST /api/repos/:id/actions/branch` | `{ name, from, push, checkout, dryRun }` |
 | `POST /api/repos/:id/actions/restore` | `{ branch, sha, push, dryRun }` ricrea un branch potato |
 | `GET /api/fs/list?path=` | elenco sottocartelle (con flag `isGit`) per scegliere un repository |

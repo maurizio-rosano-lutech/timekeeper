@@ -122,7 +122,7 @@ route("GET", "/api/repos/:id/snapshot", async ({ cfg, params, url }) =>
 
 route("GET", "/api/repos/:id/commits", async ({ cfg, params, url }) => {
   const repo = repoById(cfg, params.id);
-  const snap = await snapshotFor(cfg, params.id, false);
+  const snap = await snapshotFor(cfg, params.id, false, url.searchParams.get("line") || undefined);
   const name = assertBranchName(url.searchParams.get("branch") ?? "");
   const b = snap.branches.find((x) => x.name === name);
   if (!b) throw new HttpError(404, "branch sconosciuto");
@@ -145,7 +145,8 @@ route("POST", "/api/repos/:id/fetch", async ({ cfg, params }) => {
 route("POST", "/api/repos/:id/actions/merge", async ({ cfg, params, req }) => {
   const repo = repoById(cfg, params.id);
   const body = await readJson<MergeRequest>(req);
-  const snap = await snapshotFor(cfg, params.id, false);
+  // Actions are judged against the line the user is looking at (sacred base or variant used as trunk).
+  const snap = await snapshotFor(cfg, params.id, false, body.line || undefined);
   const res = await mergeBranch(repo, snap, body, audit);
   if (!res.dryRun) forgetSnapshots(params.id);
   return res;
@@ -154,7 +155,8 @@ route("POST", "/api/repos/:id/actions/merge", async ({ cfg, params, req }) => {
 route("POST", "/api/repos/:id/actions/delete", async ({ cfg, params, req }) => {
   const repo = repoById(cfg, params.id);
   const body = await readJson<DeleteRequest>(req);
-  const snap = await snapshotFor(cfg, params.id, false);
+  // Actions are judged against the line the user is looking at (sacred base or variant used as trunk).
+  const snap = await snapshotFor(cfg, params.id, false, body.line || undefined);
   const res = await deleteBranch(repo, snap, body, audit);
   if (!res.dryRun) forgetSnapshots(params.id);
   return res;

@@ -60,6 +60,7 @@ export async function deleteBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Del
 
   if (!info) return fail(`Branch sconosciuto: ${name}. Ricarica l'analisi.`);
   if (info.isBase || isProtected(cfg, name)) return fail(`${name} è un branch protetto: non può essere eliminato da qui.`);
+  if (info.isLine) return fail(`${name} è la linea in vista: torna a develop o scegli un'altra linea prima di eliminarlo.`);
   if (name === snap.headBranch && req.scope !== "remote") return fail(`${name} è il branch attualmente in checkout nel repository: cambia branch prima di eliminarlo.`);
 
   const steps: string[][] = [];
@@ -69,7 +70,7 @@ export async function deleteBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Del
 
   const merged = info.relations.some((r) => r.merged);
   if (!merged && !req.force) {
-    plan.warnings.push(`Il branch ha ${info.primary?.ahead ?? "?"} commit non confluiti in ${snap.primaryBase}. Serve l'opzione "forza" per eliminarlo.`);
+    plan.warnings.push(`Il branch ha ${info.primary?.ahead ?? "?"} commit non confluiti in ${info.primary?.base ?? snap.primaryBase}. Serve l'opzione "forza" per eliminarlo.`);
     if (wantLocal) plan.commands.push(fmt(["branch", "-d", name]) + "  # verrà rifiutato da git");
     if (wantRemote) plan.commands.push(fmt(["push", snap.remote!, "--delete", name]));
     return { ok: false, dryRun: !!req.dryRun, plan, output: [], error: "Branch non confluito: conferma con l'opzione forza." };
@@ -118,12 +119,14 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
   const rel = src.relations.find((r) => r.base === into);
   const already = rel ? rel.merged : (await gitTry(cfg.path, ["merge-base", "--is-ancestor", src.tip.sha, dst.tip.sha])).ok;
   if (already) return fail(`${name} è già confluito in ${into}.`);
-  if (!snap.bases.includes(into)) plan.warnings.push(`${into} non è una timeline di base: il merge resta su quella variante finché lei stessa non confluisce.`);
+  // The view line is a temporary trunk: merging into it is treated like merging into a sacred base.
+  const trunk = snap.bases.includes(into) || into === snap.viewBase;
+  if (!trunk) plan.warnings.push(`${into} non è una timeline di base: il merge resta su quella variante finché lei stessa non confluisce.`);
 
   // Optional prune of the source once it has reached the chosen sacred line.
   const pruneSteps: string[][] = [];
   if (req.deleteAfter) {
-    if (!snap.bases.includes(into)) return fail("L'eliminazione automatica è disponibile solo per il merge in una timeline di base.");
+    if (!trunk) return fail("L'eliminazione automatica è disponibile solo per il merge in una timeline di base o nella linea in vista.");
     if (src.isBase || isProtected(cfg, name)) return fail(`${name} è un branch protetto: non può essere eliminato dopo il merge.`);
     if (!req.push) return fail("L'eliminazione automatica richiede il push: senza push il merge esisterebbe solo in locale.");
     if (src.local) {

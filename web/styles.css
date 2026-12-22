@@ -440,3 +440,13 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
 .keys dd { margin: 0; }
 kbd { display: inline-block; min-width: 18px; padding: 2px 6px; border: 1.5px solid var(--ink); border-bottom-width: 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.45);
   font-family: var(--font-ui); font-size: 11px; text-align: center; color: var(--ink); }
+
+/* View line used as temporary trunk: pinned under the sacred bases, amber like its dashed line on the monitor. */
+.row.base.line { --row-color: var(--amber); background: rgba(255, 154, 31, 0.08); }
+.row.base.line .name { color: var(--amber); }
+
+/* Custom period: two date fields next to the range select. */
+.period { display: inline-flex; align-items: center; gap: 6px; }
+.period input[type="date"] { background: var(--bg-0); color: var(--cream); border: 1px solid var(--line); border-radius: 4px; padding: 5px 7px;
+  font-family: var(--font-ui); font-size: 11px; color-scheme: dark; }
+.period input[type="date"]:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 2px rgba(255, 154, 31, 0.2); }
