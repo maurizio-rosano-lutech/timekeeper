@@ -169,7 +169,24 @@ conferma esplicita li esegue.
 - **Repository**: dall'header apri il registro dei repository: rimuovi quelli che non vuoi più osservare
   (solo dalla configurazione) o aggiungine altri sfogliando le cartelle del Mac; le cartelle con `.git`
   sono marcate con ◆ e hanno il pulsante "Aggiungi". Il file `repos.config.json` viene aggiornato.
-- **Registro**: elenco cronologico delle azioni eseguite, con esito.
+- **Registro**: elenco cronologico delle azioni eseguite, con esito. Ogni potatura (anche quella dopo un
+  merge) salva lo SHA eliminato: il pulsante **Ripristina** ricrea il branch in quel punto, con piano
+  dry-run e push opzionale. Il ripristino è rifiutato se il nome è stato riutilizzato o se il commit non è
+  più nel repository locale.
+- **Report**: nel registro varianti copia negli appunti un elenco Markdown della lista filtrata, raggruppato
+  per suggerimento con autore, età, commit e motivazione, pronto da mandare al team prima di potare.
+
+### Ricerca, ordinamento e tastiera
+
+- La ricerca filtra per nome del branch **o autore**; "Ordina" sceglie tra nome, ultimo commit (recenti o
+  vecchi), commit propri e ritardo sulla base, e la scelta viene ricordata.
+- Scorciatoie: `/` cerca, `↑`/`↓` o `j`/`k` scorrono la lista e aprono il fascicolo, `Spazio` spunta il
+  branch per la potatura multipla, `Invio` apre la riga a fuoco, `Esc` chiude modulo, ricerca o fascicolo.
+  `?` mostra la legenda.
+- I contatori dell'header (attive, riconvergite, nexus, orfane) filtrano la lista; un secondo clic toglie
+  il filtro. Il filtro **Miei** mostra i branch il cui ultimo autore è il `user.name` git del repository.
+- La vista corrente (repository, linea, filtro, ricerca, branch selezionato) è salvata nell'indirizzo della
+  pagina: un ricaricamento o un segnalibro riaprono la stessa vista.
 
 ## API (per integrazioni o script)
 
@@ -179,9 +196,10 @@ conferma esplicita li esegue.
 | `GET /api/repos/:id/snapshot?refresh=1&base=<branch>` | analisi completa (cache in memoria senza `refresh`); con `base` calcola le relazioni anche verso quel branch e segna quali varianti gli sono legate |
 | `GET /api/repos/:id/commits?branch=` | commit propri del branch |
 | `POST /api/repos/:id/fetch` | fetch --prune |
-| `POST /api/repos/:id/actions/merge` | `{ branch, into, push, dryRun }` |
+| `POST /api/repos/:id/actions/merge` | `{ branch, into, push, deleteAfter?, dryRun }` |
 | `POST /api/repos/:id/actions/delete` | `{ branch, scope: local|remote|both, force, dryRun }` |
 | `POST /api/repos/:id/actions/branch` | `{ name, from, push, checkout, dryRun }` |
+| `POST /api/repos/:id/actions/restore` | `{ branch, sha, push, dryRun }` ricrea un branch potato |
 | `GET /api/fs/list?path=` | elenco sottocartelle (con flag `isGit`) per scegliere un repository |
 | `POST /api/config/repos` | `{ path, name?, id?, baseBranches?, protectedPatterns? }` aggiunge un repository |
 | `DELETE /api/config/repos/:id` | toglie un repository dalla configurazione |

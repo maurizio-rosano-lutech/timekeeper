@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ActionPlan, ActionResult, AuditEntry, CreateBranchRequest, DeleteRequest, MergeRequest, RepoConfig, RepoSnapshot } from "../shared/types.ts";
+import type { ActionPlan, ActionResult, AuditEntry, CreateBranchRequest, DeleteRequest, MergeRequest, RepoConfig, RepoSnapshot, RestoreRequest } from "../shared/types.ts";
 import { assertBranchName, git, gitTry, lines } from "./git.ts";
 import { globToRegExp } from "./analyze.ts";
 
@@ -90,7 +90,8 @@ export async function deleteBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Del
     ts: new Date().toISOString(),
     repo: cfg.id,
     action: "delete",
-    params: { branch: name, scope: req.scope, force: !!req.force },
+    // The tips are what makes a prune reversible (see restoreBranch).
+    params: { branch: name, scope: req.scope, force: !!req.force, localSha: wantLocal ? info.local?.sha : undefined, remoteSha: wantRemote ? info.remote?.sha : undefined },
     ok: !error,
     summary: error ?? `deleted ${name} (${req.scope})`
   });
@@ -221,9 +222,48 @@ export async function mergeBranch(cfg: RepoConfig, snap: RepoSnapshot, req: Merg
     ts: new Date().toISOString(),
     repo: cfg.id,
     action: "merge",
-    params: { branch: name, into, push: req.push, deleteAfter: !!req.deleteAfter },
+    params: {
+      branch: name,
+      into,
+      push: req.push,
+      deleteAfter: !!req.deleteAfter,
+      localSha: pruned && pruneSteps.some((st) => st[0] === "branch") ? src.local?.sha : undefined,
+      remoteSha: pruned && pruneSteps.some((st) => st[0] === "push") ? src.remote?.sha : undefined
+    },
     ok: !error,
     summary: error ?? `merged ${name} into ${into}${req.push ? " (pushed)" : ""}${pruned ? ", branch pruned" : ""}`
+  });
+  return { ok: !error, dryRun: false, plan, output, error };
+}
+
+/** Recreate a pruned branch at a recorded SHA (the "undo" of a prune), optionally publishing it again. */
+export async function restoreBranch(cfg: RepoConfig, snap: RepoSnapshot, req: RestoreRequest, audit: Audit): Promise<ActionResult> {
+  const name = assertBranchName(req.branch);
+  const sha = String(req.sha ?? "").trim().toLowerCase();
+  const plan: ActionPlan = { title: `Ripristina ${name}`, commands: [], warnings: [] };
+  const fail = (error: string): ActionResult => ({ ok: false, dryRun: !!req.dryRun, plan, output: [], error });
+
+  if (!/^[0-9a-f]{7,40}$/.test(sha)) return fail("SHA non valido.");
+  if (snap.branches.some((b) => b.name === name)) return fail(`Esiste già un branch chiamato ${name}: il nome è stato riutilizzato, ripristino annullato.`);
+  const exists = await gitTry(cfg.path, ["cat-file", "-e", `${sha}^{commit}`]);
+  if (!exists.ok) return fail(`Il commit ${sha.slice(0, 10)} non è più presente nel repository locale (probabilmente rimosso da git gc): ripristino impossibile da qui.`);
+  if (req.push && !snap.remote) return fail("Nessun remoto configurato: impossibile pubblicare il branch ripristinato.");
+
+  const steps: string[][] = [["branch", "--no-track", name, sha]];
+  if (req.push) steps.push(["push", snap.remote!, `${sha}:refs/heads/${name}`]);
+  plan.commands = steps.map(fmt);
+  if (!req.push) plan.warnings.push("Il branch verrà ricreato solo in locale.");
+  if (req.dryRun) return { ok: true, dryRun: true, plan, output: [] };
+
+  const output: string[] = [];
+  const error = await runAll(cfg.path, steps, output);
+  audit.append({
+    ts: new Date().toISOString(),
+    repo: cfg.id,
+    action: "restore",
+    params: { branch: name, sha, push: req.push },
+    ok: !error,
+    summary: error ?? `restored ${name} at ${sha.slice(0, 10)}${req.push ? " (pushed)" : ""}`
   });
   return { ok: !error, dryRun: false, plan, output, error };
 }

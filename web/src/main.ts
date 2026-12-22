@@ -1,11 +1,14 @@
-import type { ActionResult, BranchInfo, CommitInfo, DeleteRequest, RepoSnapshot, RepoSummary, SuggestedAction } from "../../shared/types.ts";
+import type { ActionResult, AuditEntry, BranchInfo, CommitInfo, DeleteRequest, RepoSnapshot, RepoSummary, SuggestedAction } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { ACTION_LABEL, STATUS_LABEL, esc, fmtAge, fmtDate, presence, shortName } from "./format.ts";
 import { initMascot, mood, say } from "./mascot.ts";
 import { markPruning, renderTimeline } from "./timeline.ts";
 
-type Filter = "all" | SuggestedAction | "merged";
+type StatusFilter = "active" | "stale" | "gone";
+type Filter = "all" | SuggestedAction | "merged" | "mine" | StatusFilter;
+const STATUS_FILTERS: Record<StatusFilter, string> = { active: "Attive", stale: "Nexus", gone: "Orfane" };
 type Range = "90" | "180" | "365" | "all";
+type Sort = "name" | "recent" | "oldest" | "commits" | "behind";
 
 interface State {
   repos: RepoSummary[];
@@ -15,6 +18,7 @@ interface State {
   filter: Filter;
   search: string;
   range: Range;
+  sort: Sort;
   base: string | null;
   checked: Set<string>;
   commits: CommitInfo[] | null;
@@ -29,6 +33,7 @@ const state: State = {
   filter: "all",
   search: "",
   range: (localStorage.getItem("tk.range") as Range) || "180",
+  sort: (localStorage.getItem("tk.sort") as Sort) || "name",
   base: null,
   checked: new Set(),
   commits: null,
@@ -55,11 +60,29 @@ function toast(msg: string, kind: "ok" | "err" = "ok"): void {
   say(msg, kind === "err" ? 6000 : 3600);
 }
 
+/** Branches whose last author is the git user configured in the repository. */
+function isMine(b: BranchInfo): boolean {
+  const me = state.snap?.me?.toLowerCase();
+  return !!me && b.tip.author.toLowerCase() === me;
+}
+
+function setFilter(f: Filter): void {
+  state.filter = f;
+  renderHeader();
+  renderList();
+  renderTimelineView();
+}
+
 function matchesFilter(b: BranchInfo): boolean {
   if (b.isBase) return false;
-  if (state.search && !b.name.toLowerCase().includes(state.search.toLowerCase())) return false;
+  if (state.search) {
+    const q = state.search.toLowerCase();
+    if (!b.name.toLowerCase().includes(q) && !b.tip.author.toLowerCase().includes(q)) return false;
+  }
   if (state.filter === "all") return true;
   if (state.filter === "merged") return b.status === "merged";
+  if (state.filter === "mine") return isMine(b);
+  if (state.filter in STATUS_FILTERS) return b.status === state.filter;
   return b.suggestion.action === state.filter;
 }
 
@@ -95,11 +118,11 @@ function renderHeader(): void {
         ? `<div class="stats">
             <span class="chip"><span class="dot base"></span>${esc(s.primaryBase)}${s.bases.length > 1 ? ` <span class="meta">+ ${esc(s.bases.slice(1).join(", "))}</span>` : ""}</span>
             ${s.viewBase && currentBase() === s.viewBase ? `<span class="chip view" title="Linea in vista: non è una base sacra"><span class="dot active"></span>vista <b>${esc(shortName(s.viewBase))}</b></span>` : ""}
-            <span class="chip" title="Varianti attive"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
-            <span class="chip" title="Già riconvergite nella sacred timeline"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
-            <span class="chip" title="Nexus event: inattive e non confluite"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
-            <span class="chip" title="Solo locali con remoto rimosso"><span class="dot gone"></span>orfane <b>${s.stats.gone}</b></span>
-            <span class="chip">varianti <b>${s.stats.total}</b></span>
+            <span class="chip filterable ${state.filter === "active" ? "on" : ""}" data-chip-filter="active" role="button" tabindex="0" aria-pressed="${state.filter === "active"}" title="Varianti attive · clic per filtrare la lista"><span class="dot active"></span>attive <b>${s.stats.active}</b></span>
+            <span class="chip filterable ${state.filter === "merged" ? "on" : ""}" data-chip-filter="merged" role="button" tabindex="0" aria-pressed="${state.filter === "merged"}" title="Già riconvergite nella sacred timeline · clic per filtrare la lista"><span class="dot merged"></span>riconvergite <b>${s.stats.merged}</b></span>
+            <span class="chip filterable ${state.filter === "stale" ? "on" : ""}" data-chip-filter="stale" role="button" tabindex="0" aria-pressed="${state.filter === "stale"}" title="Nexus event: inattive e non confluite · clic per filtrare la lista"><span class="dot stale"></span>nexus <b>${s.stats.stale}</b></span>
+            <span class="chip filterable ${state.filter === "gone" ? "on" : ""}" data-chip-filter="gone" role="button" tabindex="0" aria-pressed="${state.filter === "gone"}" title="Solo locali con remoto rimosso · clic per filtrare la lista"><span class="dot gone"></span>orfane <b>${s.stats.gone}</b></span>
+            <span class="chip filterable ${state.filter === "all" ? "on" : ""}" data-chip-filter="all" role="button" tabindex="0" aria-pressed="${state.filter === "all"}" title="Tutte le varianti · clic per filtrare la lista">varianti <b>${s.stats.total}</b></span>
           </div>
           <div class="meta">HEAD <b style="color:var(--fg)">${esc(s.headBranch)}</b>${s.dirty ? ' · <span class="warn">modifiche locali</span>' : ""} · analisi ${new Date(s.generatedAt).toLocaleTimeString("it-IT")} (${s.timingMs} ms)</div>`
         : ""
@@ -139,10 +162,78 @@ function renderHeader(): void {
     if (state.snap?.bases.includes(state.base)) renderAll();
     else void loadSnapshot(false);
   });
+  headerEl.querySelectorAll<HTMLElement>("[data-chip-filter]").forEach((c) => {
+    const f = c.dataset.chipFilter as Filter;
+    // A second click on the active counter clears the filter.
+    const apply = (): void => setFilter(state.filter === f && f !== "all" ? "all" : f);
+    c.addEventListener("click", apply);
+    c.addEventListener("keydown", (ev) => {
+      const { key: pressed } = ev;
+      if (pressed === "Enter" || pressed === " ") {
+        ev.preventDefault();
+        apply();
+      }
+    });
+  });
   $("btn-fetch").addEventListener("click", () => void doFetch());
   $("btn-reload").addEventListener("click", () => void loadSnapshot(true));
   $("btn-audit").addEventListener("click", () => void showAudit());
   $("btn-repos").addEventListener("click", () => void showRepos());
+}
+
+const SORT_LABEL: Record<Sort, string> = {
+  name: "Nome",
+  recent: "Ultimo commit (recenti)",
+  oldest: "Ultimo commit (vecchi)",
+  commits: "Commit propri",
+  behind: "Ritardo sulla base"
+};
+
+function sortRows(rows: BranchInfo[]): BranchInfo[] {
+  const by: Record<Sort, (a: BranchInfo, b: BranchInfo) => number> = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    recent: (a, b) => a.ageDays - b.ageDays,
+    oldest: (a, b) => b.ageDays - a.ageDays,
+    commits: (a, b) => (b.primary?.commits ?? 0) - (a.primary?.commits ?? 0),
+    behind: (a, b) => (b.primary?.behind ?? 0) - (a.primary?.behind ?? 0)
+  };
+  return [...rows].sort((a, b) => by[state.sort](a, b) || a.name.localeCompare(b.name));
+}
+
+/** Markdown report of the registry as currently filtered, grouped by suggestion: ready to paste in chat or a ticket. */
+function buildReport(rows: BranchInfo[]): string {
+  const s = state.snap!;
+  const order: SuggestedAction[] = ["delete", "review", "merge", "keep"];
+  const title: Record<SuggestedAction, string> = { delete: "Da potare", review: "Da rivedere", merge: "Da riconvergere", keep: "In corso" };
+  const special: Partial<Record<Filter, string>> = { all: "tutte", merged: "riconvergite", mine: `miei (${s.me ?? "?"})`, active: "attive", stale: "nexus", gone: "orfane" };
+  const filterLabel = special[state.filter] ?? title[state.filter as SuggestedAction].toLowerCase();
+  const out = [
+    `## Timekeeper · ${s.repo.name}`,
+    "",
+    `Analisi del ${new Date(s.generatedAt).toLocaleString("it-IT")} · base ${s.primaryBase} · filtro: ${filterLabel}${state.search ? ` · ricerca "${state.search}"` : ""} · ${rows.length} branch`,
+    ""
+  ];
+  for (const a of order) {
+    const group = rows.filter((b) => b.suggestion.action === a);
+    if (!group.length) continue;
+    out.push(`### ${title[a]} (${group.length})`, "");
+    for (const b of group) {
+      out.push(`- \`${b.name}\` · ${b.tip.author} · ultimo commit ${fmtAge(b.ageDays)} · ${b.primary?.commits ?? 0} commit, ${b.primary?.behind ?? 0} indietro — ${b.suggestion.reason}`);
+    }
+    out.push("");
+  }
+  return out.join("\n").trimEnd() + "\n";
+}
+
+async function copyReport(rows: BranchInfo[]): Promise<void> {
+  const md = buildReport(rows);
+  try {
+    await navigator.clipboard.writeText(md);
+    toast(`Report di ${rows.length} branch copiato negli appunti`);
+  } catch {
+    // Clipboard can be denied (e.g. page not focused): show the text so it can be copied by hand.
+    openModal({ title: "Report", stamp: "info", stampText: "Report", html: `<div class="note">Copia il testo qui sotto.</div><pre>${esc(md)}</pre>` });
+  }
 }
 
 function renderList(): void {
@@ -151,14 +242,18 @@ function renderList(): void {
     listEl.innerHTML = "";
     return;
   }
-  const rows = s.branches.filter(matchesFilter);
+  const rows = sortRows(s.branches.filter(matchesFilter));
   const counts: Record<Filter, number> = {
     all: s.branches.filter((b) => !b.isBase).length,
     delete: s.branches.filter((b) => b.suggestion.action === "delete").length,
     review: s.branches.filter((b) => b.suggestion.action === "review").length,
     merge: s.branches.filter((b) => b.suggestion.action === "merge").length,
     keep: s.branches.filter((b) => !b.isBase && b.suggestion.action === "keep").length,
-    merged: s.stats.merged
+    merged: s.stats.merged,
+    mine: s.branches.filter((b) => !b.isBase && isMine(b)).length,
+    active: s.stats.active,
+    stale: s.stats.stale,
+    gone: s.stats.gone
   };
   const filters: [Filter, string][] = [
     ["all", "Tutte"],
@@ -167,19 +262,29 @@ function renderList(): void {
     ["keep", "In corso"],
     ["merged", "Riconvergite"]
   ];
+  if (counts.mine > 0) filters.push(["mine", "Miei"]);
+  // Status filters come from the header counters: shown as a removable pill only while active.
+  if (state.filter in STATUS_FILTERS) filters.push([state.filter, STATUS_FILTERS[state.filter as StatusFilter]]);
   const prunable = rows.filter((b) => b.suggestion.action === "delete" && canPrune(b));
   // Rebuilding the markup resets the scroll of the registry: keep the position across renders.
   const prevScroll = listEl.querySelector<HTMLElement>(".rows")?.scrollTop ?? 0;
   listEl.innerHTML = `
     <div class="toolbar">
       <span class="eyebrow">Variant registry · ${esc(s.repo.name)}</span>
-      <input type="text" id="search" placeholder="cerca variante…" value="${esc(state.search)}" />
-      <div class="filters">${filters.map(([f, l]) => `<span class="filter ${state.filter === f ? "active" : ""}" data-filter="${f}">${l} ${counts[f]}</span>`).join("")}</div>
+      <input type="text" id="search" placeholder="cerca variante o autore…  ( / )" aria-label="Cerca per nome del branch o autore" value="${esc(state.search)}" />
+      <div class="filters" role="group" aria-label="Filtra per suggerimento">${filters.map(([f, l]) => `<span class="filter ${state.filter === f ? "active" : ""}" data-filter="${f}" role="button" tabindex="0" aria-pressed="${state.filter === f}"${f in STATUS_FILTERS ? ' title="Clic per togliere il filtro"' : ""}>${l} ${counts[f]}${f in STATUS_FILTERS ? " ✕" : ""}</span>`).join("")}</div>
+      <div class="sortbar">
+        <label class="meta">Ordina <select id="sort" aria-label="Ordina la lista">${(Object.keys(SORT_LABEL) as Sort[]).map((k) => `<option value="${k}" ${state.sort === k ? "selected" : ""}>${SORT_LABEL[k]}</option>`).join("")}</select></label>
+        <span class="sortbar-actions">
+          <button class="small" id="btn-report" title="Copia negli appunti un report Markdown della lista filtrata" ${rows.length ? "" : "disabled"}>Report</button>
+          <button class="small" id="btn-keys" title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">?</button>
+        </span>
+      </div>
     </div>
-    <div class="rows">${s.branches
+    <div class="rows" role="listbox" aria-label="Varianti (frecce o j/k per spostarsi, spazio per spuntare)">${s.branches
       .filter((b) => b.isBase)
       .map(
-        (b) => `<div class="row base ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" title="Timeline di base">
+        (b) => `<div class="row base ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" title="Timeline di base" role="option" tabindex="${state.selected === b.name ? 0 : -1}" aria-selected="${state.selected === b.name}">
           <span class="dot base"></span>
           <span class="name">${esc(b.name)}<small>${esc(fmtAge(b.ageDays))} · ${esc(b.tip.author)}</small></span>
           <span class="stamp status-base">Sacred</span>
@@ -190,8 +295,8 @@ function renderList(): void {
         const p = b.primary;
         const meta = `${p?.commits ?? 0} commit · ${fmtAge(b.ageDays)} · ${b.local && b.remote ? "L+R" : b.local ? "L" : "R"}`;
         const checkable = b.suggestion.action === "delete" && canPrune(b);
-        return `<div class="row ${b.status} ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}">
-          <input type="checkbox" data-check="${esc(b.name)}" ${checkable ? "" : "disabled"} ${state.checked.has(b.name) ? "checked" : ""} />
+        return `<div class="row ${b.status} ${state.selected === b.name ? "selected" : ""}" data-name="${esc(b.name)}" role="option" tabindex="${state.selected === b.name ? 0 : -1}" aria-selected="${state.selected === b.name}">
+          <input type="checkbox" data-check="${esc(b.name)}" tabindex="-1" aria-label="Seleziona ${esc(b.name)} per la potatura" ${checkable ? "" : "disabled"} ${state.checked.has(b.name) ? "checked" : ""} />
           <span class="name" title="${esc(b.name)}">${esc(shortName(b.name))}<small>${esc(meta)}</small></span>
           <span class="stamp ${b.suggestion.action}">${ACTION_LABEL[b.suggestion.action]}</span>
         </div>`;
@@ -201,6 +306,7 @@ function renderList(): void {
       <button id="btn-check-all" ${prunable.length ? "" : "disabled"}>Seleziona (${prunable.length})</button>
       <button id="btn-prune-selected" class="danger" ${state.checked.size ? "" : "disabled"}>Prune (${state.checked.size})</button>
     </div>`;
+  syncUrl();
   const rowsEl = listEl.querySelector<HTMLElement>(".rows");
   if (rowsEl) {
     rowsEl.scrollTop = prevScroll;
@@ -217,13 +323,30 @@ function renderList(): void {
     again.focus();
     again.setSelectionRange(pos, pos);
   });
-  listEl.querySelectorAll<HTMLElement>(".filter").forEach((f) =>
-    f.addEventListener("click", () => {
-      state.filter = f.dataset.filter as Filter;
-      renderList();
-      renderTimelineView();
-    })
-  );
+  listEl.querySelectorAll<HTMLElement>(".filter").forEach((f) => {
+    const apply = (): void => {
+      const f2 = f.dataset.filter as Filter;
+      setFilter(f2 in STATUS_FILTERS && state.filter === f2 ? "all" : f2);
+      listEl.querySelector<HTMLElement>(`.filter[data-filter="${state.filter}"]`)?.focus();
+    };
+    f.addEventListener("click", apply);
+    f.addEventListener("keydown", (ev) => {
+      const { key: pressed } = ev;
+      if (pressed === "Enter" || pressed === " ") {
+        ev.preventDefault();
+        apply();
+      }
+    });
+  });
+  $("sort").addEventListener("change", (e) => {
+    state.sort = (e.target as HTMLSelectElement).value as Sort;
+    localStorage.setItem("tk.sort", state.sort);
+    renderList();
+  });
+  $("btn-report").addEventListener("click", () => void copyReport(rows));
+  $("btn-keys").addEventListener("click", showShortcuts);
+  // If no row is focusable yet (nothing selected), Tab lands on the first one.
+  if (rowsEl && !rowsEl.querySelector('.row[tabindex="0"]')) rowsEl.querySelector<HTMLElement>(".row")?.setAttribute("tabindex", "0");
   listEl.querySelectorAll<HTMLElement>(".row").forEach((r) =>
     r.addEventListener("click", (ev) => {
       if ((ev.target as HTMLElement).tagName === "INPUT") return;
@@ -476,6 +599,35 @@ function renderAll(): void {
   renderDrawer();
 }
 
+/* ------------------------------------------------------------------ view state in the URL (P2-a) */
+
+const FILTERS: Filter[] = ["all", "delete", "review", "merge", "keep", "merged", "mine", "active", "stale", "gone"];
+
+/** Mirror repo, line, filter, search and selection in the hash, so a reload (or a bookmark) reopens the same view. */
+function syncUrl(): void {
+  if (!state.repoId) return;
+  const p = new URLSearchParams();
+  p.set("repo", state.repoId);
+  if (state.base && state.snap && state.base !== state.snap.primaryBase) p.set("line", state.base);
+  if (state.filter !== "all") p.set("filter", state.filter);
+  if (state.search) p.set("q", state.search);
+  if (state.selected) p.set("branch", state.selected);
+  const hash = `#${p.toString()}`;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+function readUrl(): { repo?: string; line?: string; filter?: Filter; q?: string; branch?: string } {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const filter = p.get("filter") as Filter | null;
+  return {
+    repo: p.get("repo") ?? undefined,
+    line: p.get("line") ?? undefined,
+    filter: filter && FILTERS.includes(filter) ? filter : undefined,
+    q: p.get("q") ?? undefined,
+    branch: p.get("branch") ?? undefined
+  };
+}
+
 /* ------------------------------------------------------------------ modal */
 
 interface ModalOptions {
@@ -596,7 +748,7 @@ async function runDelete(branch: string, scope: DeleteRequest["scope"], force: b
         if (state.selected === branch) state.selected = null;
         await markPruning(timelineEl, branch);
       }
-      openModal({ title: dry.plan.title, stampText: res.ok ? "Pruned" : undefined, html: planHtml(dry) + resultHtml(res) });
+      openModal({ title: dry.plan.title, stampText: res.ok ? "Pruned" : undefined, html: planHtml(dry) + resultHtml(res) + (res.ok ? '<div class="note">Errore? Il branch si può ripristinare dal Registro.</div>' : "") });
       await loadSnapshot(true);
     }
   });
@@ -635,7 +787,7 @@ async function bulkPrune(): Promise<void> {
         // Charges go off one after the other, 220 ms apart.
         await Promise.all(pruned.map((n, i) => new Promise<void>((r) => setTimeout(() => void markPruning(timelineEl, n).then(r), i * 220))));
       }
-      openModal({ title: "Pruning completato", stampText: "Pruned", html: `<pre>${esc(results.join("\n"))}</pre>` });
+      openModal({ title: "Pruning completato", stampText: "Pruned", html: `<pre>${esc(results.join("\n"))}</pre>${pruned.length ? '<div class="note">Errore? Ogni branch si può ripristinare dal Registro.</div>' : ""}` });
       await loadSnapshot(true);
     }
   });
@@ -775,11 +927,62 @@ async function doFetch(): Promise<void> {
 
 async function showAudit(): Promise<void> {
   const entries = await api.audit(state.repoId ?? undefined).catch(() => []);
+  const restorable = (e: AuditEntry): { branch: string; sha: string; push: boolean } | null => {
+    const p = e.params as { branch?: string; localSha?: string; remoteSha?: string };
+    const sha = p.remoteSha ?? p.localSha;
+    if (!e.ok || !p.branch || !sha || e.repo !== state.repoId) return null;
+    return { branch: p.branch, sha, push: !!p.remoteSha };
+  };
   openModal({
     title: "Registro azioni",
     html: entries.length
-      ? `<ul class="audit">${entries.map((e) => `<li><span class="meta">${esc(new Date(e.ts).toLocaleString("it-IT"))}</span><span class="${e.ok ? "ok" : "err"}">${esc(e.action)}</span><span>${esc(e.summary)}</span></li>`).join("")}</ul>`
+      ? `<div class="note">Le potature registrate da questa versione in poi si possono annullare con "Ripristina".</div>
+        <ul class="audit">${entries
+          .map((e, i) => {
+            const r = restorable(e);
+            const alive = r && state.snap?.branches.some((b) => b.name === r.branch);
+            return `<li><span class="meta">${esc(new Date(e.ts).toLocaleString("it-IT"))}</span><span class="${e.ok ? "ok" : "err"}">${esc(e.action)}</span><span>${esc(e.summary)}${
+              r ? ` <span class="meta">@ ${esc(r.sha.slice(0, 10))}</span>` : ""
+            }</span><span>${r && !alive ? `<button class="small" data-restore="${i}" title="Ricrea il branch allo SHA potato${r.push ? " e ripubblicalo sul remoto" : ""}">Ripristina</button>` : ""}</span></li>`;
+          })
+          .join("")}</ul>`
       : '<div class="note">Nessuna azione eseguita finora.</div>'
+  });
+  modalEl.querySelectorAll<HTMLButtonElement>("button[data-restore]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const r = restorable(entries[Number(btn.dataset.restore)]);
+      if (r) void runRestore(r.branch, r.sha, r.push);
+    })
+  );
+}
+
+async function runRestore(branch: string, sha: string, push: boolean): Promise<void> {
+  if (!state.repoId) return;
+  let dry: ActionResult;
+  try {
+    dry = await api.restore(state.repoId, { branch, sha, push, dryRun: true });
+  } catch (e) {
+    toast(String(e), "err");
+    return;
+  }
+  if (!dry.ok) {
+    openModal({ title: "Ripristino non autorizzabile", stamp: "delete", stampText: "Denied", html: `<div class="err">${esc(dry.error ?? "")}</div>${planHtml(dry)}` });
+    return;
+  }
+  openModal({
+    title: dry.plan.title,
+    stamp: "merge",
+    stampText: "Restore",
+    html: planHtml(dry),
+    confirmLabel: push ? "Autorizza ripristino + push" : "Autorizza ripristino",
+    onConfirm: async () => {
+      const res = await api.restore(state.repoId!, { branch, sha, push, dryRun: false }).catch((e) => ({ ok: false, dryRun: false, plan: dry.plan, output: [], error: String(e) } as ActionResult));
+      openModal({ title: dry.plan.title, stampText: res.ok ? "Restored" : undefined, html: planHtml(dry) + resultHtml(res) });
+      toast(res.ok ? `Variante ${branch} riportata sulla timeline` : `Ripristino respinto: ${res.error}`, res.ok ? "ok" : "err");
+      if (res.ok) mood("happy", 1800);
+      await loadSnapshot(true);
+      if (res.ok) void select(branch);
+    }
   });
 }
 
@@ -855,16 +1058,99 @@ async function boot(): Promise<void> {
     toast(`Server non raggiungibile: ${String(e)}`, "err");
     return;
   }
-  const id = state.repos.some((r) => r.id === state.repoId) ? state.repoId! : state.repos[0]?.id;
-  if (id) await selectRepo(id);
-  else renderAll();
+  const url = readUrl();
+  const wanted = url.repo && state.repos.some((r) => r.id === url.repo) ? url.repo : state.repoId;
+  const id = state.repos.some((r) => r.id === wanted) ? wanted! : state.repos[0]?.id;
+  if (!id) {
+    renderAll();
+    return;
+  }
+  await selectRepo(id);
+  // Reopen the view described by the URL: line first (it may need a new analysis), then filters and selection.
+  if (url.filter) state.filter = url.filter;
+  if (url.q) state.search = url.q;
+  if (url.line && state.snap && url.line !== state.snap.primaryBase && state.snap.branches.some((b) => b.name === url.line)) {
+    state.base = url.line;
+    if (state.snap.bases.includes(url.line)) renderAll();
+    else await loadSnapshot(false);
+  } else renderAll();
+  if (url.branch && state.snap?.branches.some((b) => b.name === url.branch)) await select(url.branch);
 }
+window.addEventListener("hashchange", () => {
+  // Manual edits or bookmarks opened in the same tab.
+  if (readUrl().repo !== state.repoId || readUrl().branch !== (state.selected ?? undefined)) location.reload();
+});
 
 window.addEventListener("resize", () => renderTimelineView());
 void boot();
+function showShortcuts(): void {
+  const keys: [string, string][] = [
+    ["/", "Cerca per nome o autore"],
+    ["↓ ↑  ·  j k", "Scorri la lista e apri il fascicolo"],
+    ["Spazio", "Spunta la variante per la potatura multipla"],
+    ["Invio", "Apri la riga a fuoco"],
+    ["Esc", "Chiudi modulo, ricerca o fascicolo"],
+    ["?", "Mostra questa legenda"]
+  ];
+  openModal({
+    title: "Scorciatoie da tastiera",
+    stamp: "info",
+    stampText: "Manual",
+    html: `<dl class="keys">${keys.map(([k, d]) => `<dt>${k.split("  ·  ").map((x) => x.split(" ").map((c) => `<kbd>${esc(c)}</kbd>`).join(" ")).join(" <span class=\"meta\">o</span> ")}</dt><dd>${esc(d)}</dd>`).join("")}</dl>
+      <div class="note">I contatori nell'header filtrano la lista: un secondo clic toglie il filtro. La vista corrente resta nell'indirizzo della pagina, quindi sopravvive al ricaricamento.</div>`
+  });
+}
+
+/** Move the selection in the registry by `delta` rows (keyboard navigation) and keep the focus on it. */
+function moveSelection(delta: number): void {
+  const rows = [...listEl.querySelectorAll<HTMLElement>(".row")];
+  if (!rows.length) return;
+  const cur = rows.findIndex((r) => r.dataset.name === state.selected);
+  const next = rows[cur < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, cur + delta))];
+  void select(next.dataset.name!);
+  listEl.querySelector<HTMLElement>(".row.selected")?.focus({ preventScroll: false });
+}
+
 window.addEventListener("keydown", (ev) => {
   const { key: pressed } = ev;
-  if (pressed !== "Escape") return;
-  if (!modalEl.classList.contains("hidden")) closeModal();
-  else if (state.selected) void select(null);
+  const modalOpen = !modalEl.classList.contains("hidden");
+  if (pressed === "Escape") {
+    if (modalOpen) closeModal();
+    else if (document.activeElement === document.getElementById("search")) (document.activeElement as HTMLElement).blur();
+    else if (state.selected) void select(null);
+    return;
+  }
+  if (modalOpen || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const target = ev.target as HTMLElement;
+  const typing = target.matches("input[type=text], textarea, select");
+  if (typing) {
+    // From the search box, ↓ jumps into the list.
+    if (pressed === "ArrowDown" && target.id === "search") {
+      ev.preventDefault();
+      moveSelection(state.selected ? 0 : 1);
+    }
+    return;
+  }
+  if (pressed === "/") {
+    ev.preventDefault();
+    ($("search") as HTMLInputElement).focus();
+  } else if (pressed === "?") {
+    ev.preventDefault();
+    showShortcuts();
+  } else if (pressed === "ArrowDown" || pressed === "j") {
+    ev.preventDefault();
+    moveSelection(1);
+  } else if (pressed === "ArrowUp" || pressed === "k") {
+    ev.preventDefault();
+    moveSelection(-1);
+  } else if ((pressed === "Enter" || pressed === " ") && target.classList.contains("row")) {
+    ev.preventDefault();
+    if (pressed === "Enter") void select(target.dataset.name!);
+    else {
+      // Space toggles the prune checkbox, like in a mail client.
+      const box = target.querySelector<HTMLInputElement>("input[data-check]");
+      if (box && !box.disabled) box.click();
+      listEl.querySelector<HTMLElement>(`.row[data-name="${CSS.escape(target.dataset.name!)}"]`)?.focus();
+    }
+  }
 });

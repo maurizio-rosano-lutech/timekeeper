@@ -1,4 +1,4 @@
-import type { ActionResult, AddRepoRequest, AuditEntry, CommitInfo, CreateBranchRequest, DeleteRequest, FsListing, MergeRequest, RepoConfig, RepoSnapshot, RepoSummary } from "../../shared/types.ts";
+import type { ActionResult, AddRepoRequest, AuditEntry, CommitInfo, CreateBranchRequest, DeleteRequest, FsListing, MergeRequest, RepoConfig, RepoSnapshot, RepoSummary, RestoreRequest } from "../../shared/types.ts";
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -25,6 +25,7 @@ export const api = {
   merge: (id: string, req: MergeRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/merge`, req),
   delete: (id: string, req: DeleteRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/delete`, req),
   branch: (id: string, req: CreateBranchRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/branch`, req),
+  restore: (id: string, req: RestoreRequest) => call<ActionResult>("POST", `/api/repos/${encodeURIComponent(id)}/actions/restore`, req),
   fsList: (dir?: string) => call<FsListing>("GET", `/api/fs/list${dir ? `?path=${encodeURIComponent(dir)}` : ""}`),
   addRepo: (req: AddRepoRequest) => call<RepoConfig>("POST", "/api/config/repos", req),
   removeRepo: (id: string) => call<{ ok: boolean }>("DELETE", `/api/config/repos/${encodeURIComponent(id)}`),

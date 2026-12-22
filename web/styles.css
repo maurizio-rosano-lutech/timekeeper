@@ -325,8 +325,10 @@ select { appearance: none; padding-right: 22px; background-image: linear-gradien
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); background-image: repeating-linear-gradient(0deg, transparent 0 18px, rgba(100, 66, 49, 0.1) 18px 19px); }
 .paper .eyebrow { color: #a3301c; margin-bottom: 4px; }
 .paper .stamp { position: absolute; right: 10px; top: 8px; font-size: 11px; padding: 2px 8px; transform: rotate(8deg); opacity: 0.8; }
-.rel { display: grid; grid-template-columns: 1fr auto auto; gap: 5px 12px; font-size: 12px; align-items: center; }
-.rel .base { color: var(--c-base); }
+.rel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 5px 12px; font-size: 12px; align-items: center; }
+/* Long line names (view line on a variant) are truncated instead of breaking letter by letter. */
+.rel .base { color: var(--c-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.rel > span:nth-child(3n+2) { overflow-wrap: normal; word-break: normal; }
 .rel .ok { color: var(--c-merged); }
 .rel .no { color: var(--fg-dim); }
 .commits { list-style: none; margin: 0; padding: 0; font-size: 11px; }
@@ -384,7 +386,8 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
 .modal input[type="text"] { background: rgba(255, 255, 255, 0.5); color: var(--ink); border-color: var(--maroon); font-family: var(--font-ui); }
 .modal .spacer { flex: 1; }
 .audit { list-style: none; margin: 0; padding: 0; font-size: 11.5px; }
-.audit li { padding: 6px 0; border-bottom: 1px dashed rgba(100, 66, 49, 0.4); display: grid; grid-template-columns: 150px 80px 1fr; gap: 8px; }
+.audit li { padding: 6px 0; border-bottom: 1px dashed rgba(100, 66, 49, 0.4); display: grid; grid-template-columns: 150px 70px 1fr auto; gap: 8px; align-items: center; }
+.audit li > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* Toasts: ticker */
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 96; }
@@ -401,3 +404,39 @@ button.small { padding: 4px 10px; font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- keyboard & focus (UX evolution U1) */
+.row:focus { outline: none; }
+.row:focus-visible, .filter:focus-visible, .tab:focus-visible, button:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: -2px; box-shadow: 0 0 0 4px rgba(255, 154, 31, 0.2); }
+.sortbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sortbar label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sortbar select { font-size: 10.5px; padding-top: 3px; padding-bottom: 3px; max-width: 190px; }
+
+/* ---------------------------------------------------------------- compact header on medium screens (U2) */
+@media (max-width: 1280px) {
+  .header { gap: 6px 12px; padding: 9px 14px 8px; }
+  .emblem { width: 40px; height: 40px; }
+  .brand .title { font-size: 17px; }
+  .brand .sub { font-size: 8.5px; margin-top: 3px; }
+  .brand .motto { font-size: 10px; }
+  .mascot { width: 50px; height: 58px; }
+  .tab { padding: 5px 11px 5px; font-size: 11px; }
+  .chip { padding: 3px 8px; font-size: 10px; gap: 5px; }
+  .chip b { font-size: 12px; }
+  .header .meta { font-size: 10px; }
+  .controls { gap: 6px; flex-wrap: wrap; }
+  .controls button { padding: 5px 10px; font-size: 10.5px; white-space: nowrap; }
+}
+.controls button { white-space: nowrap; }
+
+/* ---------------------------------------------------------------- P2: clickable counters, legend */
+.chip.filterable { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.chip.filterable:hover { border-color: var(--amber); }
+.chip.filterable.on { border-color: var(--amber); background: rgba(255, 154, 31, 0.16); color: var(--cream); }
+.chip.filterable:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 1px; }
+.sortbar-actions { display: inline-flex; gap: 6px; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; align-items: center; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; }
+kbd { display: inline-block; min-width: 18px; padding: 2px 6px; border: 1.5px solid var(--ink); border-bottom-width: 3px; border-radius: 4px; background: rgba(255, 255, 255, 0.45);
+  font-family: var(--font-ui); font-size: 11px; text-align: center; color: var(--ink); }
